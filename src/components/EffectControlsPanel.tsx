@@ -909,6 +909,80 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     selectedClip.kind !== 'camera' &&
     selectedClip.kind !== 'light';
   const showTransform = selectedClip.kind !== 'audio' && selectedClip.kind !== 'adjustment';
+  const textBatch = {
+    content: getBatchStringState((clip) => clip.textProps?.text, selectedClip.textProps?.text ?? ''),
+    fontWeight: getBatchNumberState((clip) => clip.textProps?.fontWeight, selectedClip.textProps?.fontWeight ?? 400),
+    fontSize: getBatchNumberState((clip) => clip.textProps?.fontSize, selectedClip.textProps?.fontSize ?? 48),
+    letterSpacing: getBatchNumberState((clip) => clip.textProps?.letterSpacing, selectedClip.textProps?.letterSpacing ?? 0),
+    lineHeight: getBatchNumberState((clip) => clip.textProps?.lineHeight ?? (clip.textProps ? clip.textProps.fontSize * 1.22 : undefined), selectedClip.textProps?.lineHeight ?? (selectedClip.textProps?.fontSize ?? 48) * 1.22),
+    baselineShift: getBatchNumberState((clip) => clip.textProps?.baselineShift ?? 0, selectedClip.textProps?.baselineShift ?? 0),
+    strokeWidth: getBatchNumberState((clip) => clip.textProps?.strokeWidth ?? 0, selectedClip.textProps?.strokeWidth ?? 0),
+    backgroundPadding: getBatchNumberState((clip) => clip.textProps?.backgroundPadding ?? 16, selectedClip.textProps?.backgroundPadding ?? 16),
+    backgroundRadius: getBatchNumberState((clip) => clip.textProps?.backgroundRadius ?? 6, selectedClip.textProps?.backgroundRadius ?? 6),
+    shadowDistance: getBatchNumberState((clip) => clip.textProps?.shadowDistance ?? 6, selectedClip.textProps?.shadowDistance ?? 6),
+    shadowBlur: getBatchNumberState((clip) => clip.textProps?.shadowBlur ?? 12, selectedClip.textProps?.shadowBlur ?? 12),
+    shadowOpacity: getBatchNumberState((clip) => clip.textProps?.shadowOpacity ?? 70, selectedClip.textProps?.shadowOpacity ?? 70),
+    shadowAngle: getBatchNumberState((clip) => clip.textProps?.shadowAngle ?? 45, selectedClip.textProps?.shadowAngle ?? 45),
+    extrusionDepth: getBatchNumberState((clip) => clip.textProps?.extrusionDepth ?? 24, selectedClip.textProps?.extrusionDepth ?? 24),
+    extrusionAngle: getBatchNumberState((clip) => clip.textProps?.extrusionAngle ?? 60, selectedClip.textProps?.extrusionAngle ?? 60),
+    bevelSize: getBatchNumberState((clip) => clip.textProps?.bevelSize ?? 0, selectedClip.textProps?.bevelSize ?? 0),
+    bevelSegments: getBatchNumberState((clip) => clip.textProps?.bevelSegments ?? 3, selectedClip.textProps?.bevelSegments ?? 3),
+    fillColor: getBatchStringState((clip) => clip.textProps?.color, selectedClip.textProps?.color ?? '#FFFFFF'),
+    strokeColor: getBatchStringState((clip) => clip.textProps?.strokeColor, selectedClip.textProps?.strokeColor ?? '#0F172A'),
+    backgroundColor: getBatchStringState((clip) => clip.textProps?.backgroundColor, selectedClip.textProps?.backgroundColor ?? '#111827'),
+  };
+  const particleBatch = {
+    count: getBatchNumberState((clip) => clip.particleProps?.count, selectedClip.particleProps?.count ?? 0),
+    speed: getBatchNumberState((clip) => clip.particleProps?.speed, selectedClip.particleProps?.speed ?? 1),
+  };
+  const visualizerBatch = {
+    sensitivity: getBatchNumberState((clip) => clip.visualizerProps?.sensitivity, selectedClip.visualizerProps?.sensitivity ?? 1),
+  };
+  const shapeBatch = {
+    depth: getBatchNumberState((clip) => clip.shapeProps?.depth ?? 0, selectedClip.shapeProps?.depth ?? 0),
+    bevelSize: getBatchNumberState((clip) => clip.shapeProps?.bevelSize ?? 0, selectedClip.shapeProps?.bevelSize ?? 0),
+    bevelSegments: getBatchNumberState((clip) => clip.shapeProps?.bevelSegments ?? 3, selectedClip.shapeProps?.bevelSegments ?? 3),
+    fillOpacity: getBatchNumberState((clip) => clip.shapeProps?.fillOpacity ?? 100, selectedClip.shapeProps?.fillOpacity ?? 100),
+  };
+  const pathBatch = {
+    trimStart: getBatchNumberState((clip) => clip.pathProps?.trimStart, selectedClip.pathProps?.trimStart ?? 0),
+    trimEnd: getBatchNumberState((clip) => clip.pathProps?.trimEnd, selectedClip.pathProps?.trimEnd ?? 100),
+    strokeWidth: getBatchNumberState((clip) => clip.pathProps?.strokeWidth, selectedClip.pathProps?.strokeWidth ?? 1),
+    fillOpacity: getBatchNumberState((clip) => clip.pathProps?.fillOpacity ?? 100, selectedClip.pathProps?.fillOpacity ?? 100),
+  };
+  const cameraBatch = {
+    lookAtX: getBatchNumberState((clip) => clip.cameraProps?.lookAtX ?? 0, selectedClip.cameraProps?.lookAtX ?? 0),
+    lookAtY: getBatchNumberState((clip) => clip.cameraProps?.lookAtY ?? 0, selectedClip.cameraProps?.lookAtY ?? 0),
+    lookAtZ: getBatchNumberState((clip) => clip.cameraProps?.lookAtZ ?? 0, selectedClip.cameraProps?.lookAtZ ?? 0),
+    sensorWidth: getBatchNumberState((clip) => clip.cameraProps?.sensorWidth ?? 36, selectedClip.cameraProps?.sensorWidth ?? 36),
+    nearClip: getBatchNumberState((clip) => clip.cameraProps?.nearClip ?? 10, selectedClip.cameraProps?.nearClip ?? 10),
+    farClip: getBatchNumberState((clip) => clip.cameraProps?.farClip ?? 100000, selectedClip.cameraProps?.farClip ?? 100000),
+    focalLength: getBatchNumberState((clip) => clip.cameraProps?.focalLength, selectedClip.cameraProps?.focalLength ?? 35),
+    fov: getBatchNumberState((clip) => clip.cameraProps?.fov, selectedClip.cameraProps?.fov ?? 50),
+    focusDistance: getBatchNumberState((clip) => clip.cameraProps?.focusDistance ?? 900, selectedClip.cameraProps?.focusDistance ?? 900),
+    aperture: getBatchNumberState((clip) => clip.cameraProps?.aperture, selectedClip.cameraProps?.aperture ?? 2.8),
+    dofBlurStrength: getBatchNumberState((clip) => clip.cameraProps?.dofBlurStrength ?? 1, selectedClip.cameraProps?.dofBlurStrength ?? 1),
+    irisRotation: getBatchNumberState((clip) => clip.cameraProps?.irisRotation ?? 0, selectedClip.cameraProps?.irisRotation ?? 0),
+    shakeAmplitude: getBatchNumberState((clip) => clip.cameraProps?.shakeAmplitude ?? 0, selectedClip.cameraProps?.shakeAmplitude ?? 0),
+    shakeFrequency: getBatchNumberState((clip) => clip.cameraProps?.shakeFrequency ?? 0, selectedClip.cameraProps?.shakeFrequency ?? 0),
+    lensShiftX: getBatchNumberState((clip) => clip.cameraProps?.lensShiftX ?? 0, selectedClip.cameraProps?.lensShiftX ?? 0),
+    lensShiftY: getBatchNumberState((clip) => clip.cameraProps?.lensShiftY ?? 0, selectedClip.cameraProps?.lensShiftY ?? 0),
+  };
+  const lightBatch = {
+    intensity: getBatchNumberState((clip) => clip.lightProps?.intensity, selectedClip.lightProps?.intensity ?? 100),
+    temperatureKelvin: getBatchNumberState((clip) => clip.lightProps?.temperatureKelvin ?? 5600, selectedClip.lightProps?.temperatureKelvin ?? 5600),
+    coneAngle: getBatchNumberState((clip) => clip.lightProps?.coneAngle, selectedClip.lightProps?.coneAngle ?? 45),
+    coneFeather: getBatchNumberState((clip) => clip.lightProps?.coneFeather ?? 25, selectedClip.lightProps?.coneFeather ?? 25),
+    areaSize: getBatchNumberState((clip) => clip.lightProps?.areaSize ?? 140, selectedClip.lightProps?.areaSize ?? 140),
+    goboScale: getBatchNumberState((clip) => clip.lightProps?.goboScale ?? 1, selectedClip.lightProps?.goboScale ?? 1),
+  };
+  const audioBatch = {
+    volume: getBatchNumberState((clip) => evaluateClipTransform(clip, playheadTime).volume ?? clip.volume, currentTransform.volume ?? selectedClip.volume ?? 100, audioCompatibleSelectedIds),
+    noiseReduction: getBatchNumberState((clip) => clip.noiseReduction ?? 0, selectedClip.noiseReduction ?? 0, audioCompatibleSelectedIds),
+    duckingAmount: getBatchNumberState((clip) => clip.duckingAmount ?? 12, selectedClip.duckingAmount ?? 12, audioCompatibleSelectedIds),
+    fadeIn: getBatchNumberState((clip) => clip.fadeIn ?? 0, selectedClip.fadeIn ?? 0, audioCompatibleSelectedIds),
+    fadeOut: getBatchNumberState((clip) => clip.fadeOut ?? 0, selectedClip.fadeOut ?? 0, audioCompatibleSelectedIds),
+  };
   const visibleRows = BASE_ROWS.filter(
     (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.only2D || !selectedClip.is3D) && (!r.onlyShape || selectedClip.kind === 'shape')
   );
@@ -1057,7 +1131,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <RgbColorControl compact label="Artwork Color"
               value={selectedClip.graphicAssetColor ?? '#5B8DEF'}
               disabled={Boolean(selectedClip.locked)}
-              onChange={(color) => onUpdateGraphicAssetColor?.(selectedClip.id, color)} />
+              onChange={(color) => updateSelectedGraphicAssetColor(color)} />
             <p className="text-[9px] leading-4 text-[#7F8EA2]">This is a real SVG vector, not a flattened PNG. Change its colour at any time; the artwork remains sharp at any size.</p>
           </section>
         )}
@@ -1557,7 +1631,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <select aria-label="Camera Type" value={selectedClip.cameraProps.cameraMode ?? (selectedClip.cameraProps.useTarget ? 'two-node' : 'one-node')}
                   onChange={(event) => {
                     const cameraMode = event.target.value as 'one-node' | 'two-node';
-                    onUpdateCameraProps(selectedClip.id, { cameraMode, useTarget: cameraMode === 'two-node' });
+                    updateSelectedCameraProps( { cameraMode, useTarget: cameraMode === 'two-node' });
                   }}
                   className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]">
                   <option value="one-node">One-Node · Free Rotation</option>
@@ -1568,7 +1642,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <div className="space-y-2">
                   <label className="block text-[10px] text-[#9BA1AD]">Point of Interest · Link to Layer
                     <select aria-label="Camera Point of Interest Layer" value={selectedClip.cameraProps.targetClipId ?? ''}
-                      onChange={(event) => onUpdateCameraProps(selectedClip.id, { targetClipId: event.target.value || undefined })}
+                      onChange={(event) => updateSelectedCameraProps( { targetClipId: event.target.value || undefined })}
                       className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
                       <option value="">Manual XYZ Target</option>
                       {allClips.filter((clip) => clip.id !== selectedClip.id && !['audio','camera','light','adjustment'].includes(clip.kind)).map((clip) => (
@@ -1582,7 +1656,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <label key={axis} className="text-[9px] text-[#9BA1AD]">
                           {axis.replace('lookAt', '')}
                           <ScrubbyNumberInput ariaLabel={`Camera Point of Interest ${axis}`} step={1} value={selectedClip.cameraProps?.[axis] ?? 0}
-                            onChange={(value) => onUpdateCameraProps(selectedClip.id, { [axis]: value })}
+                            onChange={(value) => updateSelectedCameraProps( { [axis]: value })}
                             className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                         </label>
                       ))}
@@ -1604,7 +1678,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   const sensorWidth = widths[preset ?? 'full-frame'];
                   const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
                   const fov = 2 * Math.atan(sensorWidth / (2 * focalLength)) * 180 / Math.PI;
-                  onUpdateCameraProps(selectedClip.id, { sensorPreset: preset, sensorWidth, fov });
+                  updateSelectedCameraProps( { sensorPreset: preset, sensorWidth, fov });
                 }}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
                 <option value="full-frame">35mm Full Frame</option>
@@ -1620,17 +1694,17 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     onChange={(sensorWidth) => {
                       const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
                       const fov = 2 * Math.atan(sensorWidth / (2 * focalLength)) * 180 / Math.PI;
-                      onUpdateCameraProps(selectedClip.id, { sensorPreset: 'custom', sensorWidth, fov });
+                      updateSelectedCameraProps( { sensorPreset: 'custom', sensorWidth, fov });
                     }}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Near / Far Clips
                   <div className="mt-1 grid grid-cols-2 gap-1">
                     <ScrubbyNumberInput ariaLabel="Camera Near Clip" step={0.1} value={selectedClip.cameraProps.nearClip ?? 10}
-                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { nearClip: value })}
+                      onChange={(value) => updateSelectedCameraProps( { nearClip: value })}
                       className="w-full rounded border border-[#303744] bg-[#0C1015] px-1 py-1 text-right text-[10px] text-[#60A5FA]" />
                     <ScrubbyNumberInput ariaLabel="Camera Far Clip" step={10} value={selectedClip.cameraProps.farClip ?? 100000}
-                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { farClip: value })}
+                      onChange={(value) => updateSelectedCameraProps( { farClip: value })}
                       className="w-full rounded border border-[#303744] bg-[#0C1015] px-1 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </div>
                 </label>
@@ -1641,7 +1715,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     onChange={(focalLength) => {
                       const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
                       const fov = 2 * Math.atan(sensorWidth / (2 * Math.max(0.001, focalLength))) * 180 / Math.PI;
-                      onUpdateCameraProps(selectedClip.id, { focalLength, fov });
+                      updateSelectedCameraProps( { focalLength, fov });
                     }}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                 </label>
@@ -1650,7 +1724,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     onChange={(fov) => {
                       const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
                       const focalLength = sensorWidth / (2 * Math.tan(fov * Math.PI / 360));
-                      onUpdateCameraProps(selectedClip.id, { fov, focalLength });
+                      updateSelectedCameraProps( { fov, focalLength });
                     }}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                 </label>
@@ -1663,7 +1737,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <label key={key} className="block text-[10px] text-[#9BA1AD]">
                     {label}
                     <ScrubbyNumberInput ariaLabel={label} step={0.1} unit="%" value={selectedClip.cameraProps?.[key] ?? 0}
-                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { [key]: value })}
+                      onChange={(value) => updateSelectedCameraProps( { [key]: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </label>
                 ))}
@@ -1674,13 +1748,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <div className="flex items-center justify-between text-[11px] text-[#C8CDD6]">
                 <span>Depth of Field · Optical Focus</span>
                 <input type="checkbox" aria-label="Enable Camera Depth of Field" checked={selectedClip.cameraProps.depthOfField}
-                  onChange={(event) => onUpdateCameraProps(selectedClip.id, { depthOfField: event.target.checked })} className="accent-[#F59E0B]" />
+                  onChange={(event) => updateSelectedCameraProps( { depthOfField: event.target.checked })} className="accent-[#F59E0B]" />
               </div>
               {selectedClip.cameraProps.depthOfField && (
                 <>
                   <label className="block text-[10px] text-[#9BA1AD]">Focus Target · Auto Link
                     <select aria-label="Camera Focus Target Layer" value={selectedClip.cameraProps.focusTargetClipId ?? ''}
-                      onChange={(event) => onUpdateCameraProps(selectedClip.id, { focusTargetClipId: event.target.value || undefined })}
+                      onChange={(event) => updateSelectedCameraProps( { focusTargetClipId: event.target.value || undefined })}
                       className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
                       <option value="">Manual Focus Distance</option>
                       {allClips.filter((clip) => clip.id !== selectedClip.id && !['audio','camera','light','adjustment'].includes(clip.kind)).map((clip) => (
@@ -1691,24 +1765,24 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block text-[10px] text-[#9BA1AD]">Focus Distance
                       <ScrubbyNumberInput ariaLabel="Camera Focus Distance" step={10} unit="units" value={selectedClip.cameraProps.focusDistance ?? 900}
-                        onChange={(value) => onUpdateCameraProps(selectedClip.id, { focusDistance: value, focusTargetClipId: undefined })}
+                        onChange={(value) => updateSelectedCameraProps( { focusDistance: value, focusTargetClipId: undefined })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">Aperture · F-Stop
                       <ScrubbyNumberInput ariaLabel="Camera Aperture" step={0.1} unit="f" value={selectedClip.cameraProps.aperture}
-                        onChange={(value) => onUpdateCameraProps(selectedClip.id, { aperture: value })}
+                        onChange={(value) => updateSelectedCameraProps( { aperture: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                     </label>
                   </div>
                   <label className="block text-[10px] text-[#9BA1AD]">Blur Strength · {selectedClip.cameraProps.dofBlurStrength ?? 1}×
                     <ScrubbyNumberInput ariaLabel="Camera DOF Blur Strength" step={0.1} value={selectedClip.cameraProps.dofBlurStrength ?? 1}
-                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { dofBlurStrength: value })}
+                      onChange={(value) => updateSelectedCameraProps( { dofBlurStrength: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block text-[10px] text-[#9BA1AD]">Bokeh Iris Shape
                       <select aria-label="Camera Bokeh Iris Shape" value={selectedClip.cameraProps.irisShape ?? 'circle'}
-                        onChange={(event) => onUpdateCameraProps(selectedClip.id, { irisShape: event.target.value as NonNullable<TimelineClip['cameraProps']>['irisShape'] })}
+                        onChange={(event) => updateSelectedCameraProps( { irisShape: event.target.value as NonNullable<TimelineClip['cameraProps']>['irisShape'] })}
                         className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
                         <option value="circle">Circular</option>
                         <option value="hexagon">Hexagon · 6 Blades</option>
@@ -1719,7 +1793,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">Iris Rotation · {selectedClip.cameraProps.irisRotation ?? 0}°
                       <ScrubbyNumberInput ariaLabel="Camera Iris Rotation" step={1} unit="°" value={selectedClip.cameraProps.irisRotation ?? 0}
-                        onChange={(value) => onUpdateCameraProps(selectedClip.id, { irisRotation: value })}
+                        onChange={(value) => updateSelectedCameraProps( { irisRotation: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                     </label>
                   </div>
@@ -1733,12 +1807,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#9BA1AD]">Amplitude
                   <ScrubbyNumberInput ariaLabel="Camera Shake Amplitude" step={0.1} unit="units" value={selectedClip.cameraProps.shakeAmplitude ?? 0}
-                    onChange={(value) => onUpdateCameraProps(selectedClip.id, { shakeAmplitude: value })}
+                    onChange={(value) => updateSelectedCameraProps( { shakeAmplitude: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Frequency
                   <ScrubbyNumberInput ariaLabel="Camera Shake Frequency" step={0.1} unit="Hz" value={selectedClip.cameraProps.shakeFrequency ?? 0}
-                    onChange={(value) => onUpdateCameraProps(selectedClip.id, { shakeFrequency: value })}
+                    onChange={(value) => updateSelectedCameraProps( { shakeFrequency: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
               </div>
@@ -1755,7 +1829,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <label className="flex items-center justify-between gap-2 text-[11px] text-[#C8CDD6]">
               <span>Light Type</span>
               <select aria-label="Light Type" value={selectedClip.lightProps.lightType}
-                onChange={(event) => onUpdateLightProps(selectedClip.id, {
+                onChange={(event) => updateSelectedLightProps( {
                   lightType: event.target.value as NonNullable<TimelineClip['lightProps']>['lightType'],
                 })}
                 className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]">
@@ -1771,25 +1845,25 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <label className="block text-[10px] text-[#9BA1AD]">Intensity
                 <ScrubbyNumberInput ariaLabel="Light Intensity" step={1} unit="%" value={selectedClip.lightProps.intensity}
-                  onChange={(value) => onUpdateLightProps(selectedClip.id, { intensity: value })}
+                  onChange={(value) => updateSelectedLightProps( { intensity: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
               </label>
               <RgbColorControl compact label="Light Color" value={selectedClip.lightProps.color}
                 disabled={Boolean(selectedClip.lightProps.useTemperature)}
-                onChange={(color) => onUpdateLightProps(selectedClip.id, { color })} />
+                onChange={(color) => updateSelectedLightProps( { color })} />
             </div>
 
             <div className="border-t border-[#2B303A] pt-3 space-y-2">
               <label className="flex items-center justify-between text-[11px] text-[#C8CDD6]">
                 <span>Use Kelvin Temperature</span>
                 <input type="checkbox" aria-label="Use Light Color Temperature" checked={Boolean(selectedClip.lightProps.useTemperature)}
-                  onChange={(event) => onUpdateLightProps(selectedClip.id, { useTemperature: event.target.checked })}
+                  onChange={(event) => updateSelectedLightProps( { useTemperature: event.target.checked })}
                   className="accent-[#F59E0B]" />
               </label>
               {selectedClip.lightProps.useTemperature && (
                 <label className="block text-[10px] text-[#9BA1AD]">Color Temperature
                   <ScrubbyNumberInput ariaLabel="Light Temperature Kelvin" step={100} unit="K" value={selectedClip.lightProps.temperatureKelvin ?? 5600}
-                    onChange={(value) => onUpdateLightProps(selectedClip.id, { temperatureKelvin: value })}
+                    onChange={(value) => updateSelectedLightProps( { temperatureKelvin: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
               )}
@@ -1799,12 +1873,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <div className="border-t border-[#2B303A] pt-3 grid grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#9BA1AD]">Cone Angle
                   <ScrubbyNumberInput ariaLabel="Spot Light Cone Angle" step={1} unit="°" value={selectedClip.lightProps.coneAngle}
-                    onChange={(value) => onUpdateLightProps(selectedClip.id, { coneAngle: value })}
+                    onChange={(value) => updateSelectedLightProps( { coneAngle: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Cone Feather
                   <ScrubbyNumberInput ariaLabel="Spot Light Cone Feather" step={1} unit="%" value={selectedClip.lightProps.coneFeather ?? 25}
-                    onChange={(value) => onUpdateLightProps(selectedClip.id, { coneFeather: value })}
+                    onChange={(value) => updateSelectedLightProps( { coneFeather: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
               </div>
@@ -1813,7 +1887,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             {selectedClip.lightProps.lightType === 'area' && (
               <label className="block border-t border-[#2B303A] pt-3 text-[10px] text-[#9BA1AD]">Area Source Size
                 <ScrubbyNumberInput ariaLabel="Area Light Source Size" step={10} unit="units" value={selectedClip.lightProps.areaSize ?? 140}
-                  onChange={(value) => onUpdateLightProps(selectedClip.id, { areaSize: value })}
+                  onChange={(value) => updateSelectedLightProps( { areaSize: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
               </label>
             )}
@@ -1821,7 +1895,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="border-t border-[#2B303A] pt-3 space-y-2">
               <label className="block text-[10px] text-[#9BA1AD]">Falloff / Attenuation
                 <select aria-label="Light Falloff Mode" value={selectedClip.lightProps.falloffMode ?? 'smooth'}
-                  onChange={(event) => onUpdateLightProps(selectedClip.id, { falloffMode: event.target.value as NonNullable<TimelineClip['lightProps']>['falloffMode'] })}
+                  onChange={(event) => updateSelectedLightProps( { falloffMode: event.target.value as NonNullable<TimelineClip['lightProps']>['falloffMode'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
                   <option value="none">None · Constant</option>
                   <option value="smooth">Smooth</option>
@@ -1830,7 +1904,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">Procedural Gobo Pattern
                 <select aria-label="Light Gobo Pattern" value={selectedClip.lightProps.goboPattern ?? 'none'}
-                  onChange={(event) => onUpdateLightProps(selectedClip.id, { goboPattern: event.target.value as NonNullable<TimelineClip['lightProps']>['goboPattern'] })}
+                  onChange={(event) => updateSelectedLightProps( { goboPattern: event.target.value as NonNullable<TimelineClip['lightProps']>['goboPattern'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
                   <option value="none">No Procedural Pattern</option>
                   <option value="window">Window / Frame</option>
@@ -1870,7 +1944,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           const luma = (pixels[offset] * 0.2126 + pixels[offset + 1] * 0.7152 + pixels[offset + 2] * 0.0722) * (pixels[offset + 3] / 255);
                           mask[index] = Math.round(luma);
                         }
-                        onUpdateLightProps(selectedClip.id, {
+                        updateSelectedLightProps( {
                           goboImagePixels: mask,
                           goboImageWidth: 128,
                           goboImageHeight: 128,
@@ -1886,13 +1960,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               {selectedClip.lightProps.goboImagePixels?.length ? (
                 <div className="flex items-center justify-between gap-2 rounded border border-[#33445A] bg-[#111821] px-2 py-1.5">
                   <span className="min-w-0 truncate text-[9px] text-[#B8C7DA]">{selectedClip.lightProps.goboImageName ?? 'Custom image gobo'} · 128 × 128</span>
-                  <button type="button" onClick={() => onUpdateLightProps(selectedClip.id, { goboImagePixels: undefined, goboImageWidth: undefined, goboImageHeight: undefined, goboImageName: undefined })} className="shrink-0 rounded px-2 py-1 text-[9px] text-[#FCA5A5] hover:bg-[#3A2229]">Remove</button>
+                  <button type="button" onClick={() => updateSelectedLightProps( { goboImagePixels: undefined, goboImageWidth: undefined, goboImageHeight: undefined, goboImageName: undefined })} className="shrink-0 rounded px-2 py-1 text-[9px] text-[#FCA5A5] hover:bg-[#3A2229]">Remove</button>
                 </div>
               ) : null}
               {selectedClip.lightProps.goboPattern && selectedClip.lightProps.goboPattern !== 'none' && (
                 <label className="block text-[10px] text-[#9BA1AD]">Pattern Scale
                   <ScrubbyNumberInput ariaLabel="Gobo Pattern Scale" step={0.1} value={selectedClip.lightProps.goboScale ?? 1}
-                    onChange={(value) => onUpdateLightProps(selectedClip.id, { goboScale: value })}
+                    onChange={(value) => updateSelectedLightProps( { goboScale: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
               )}
@@ -1909,10 +1983,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               Fill / Solid Color
             </span>
             <RgbColorControl label="Fill Color" value={selectedClip.solidProps.color}
-              onChange={(color) => onUpdateSolidProps(selectedClip.id, { color, gradient: undefined })} />
+              onChange={(color) => updateSelectedSolidProps( { color, gradient: undefined })} />
             <GradientEditor label="Fill Color Gradient" value={selectedClip.solidProps.gradient}
               fallbackStart={selectedClip.solidProps.color} fallbackEnd="#3B82F6"
-              onChange={(gradient) => onUpdateSolidProps(selectedClip.id, { gradient })} />
+              onChange={(gradient) => updateSelectedSolidProps( { gradient })} />
           </div>
         )}
 
@@ -1929,7 +2003,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   Trim Start ({selectedClip.pathProps.trimStart}%)
                 </label>
                 <ScrubbyNumberInput ariaLabel="Path Trim Start" step={1} unit="%" value={selectedClip.pathProps.trimStart}
-                  onChange={(value) => onUpdatePathProps(selectedClip.id, { trimStart: value })}
+                  onChange={(value) => updateSelectedPathProps( { trimStart: value })}
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
               <div>
@@ -1937,31 +2011,31 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   Trim End ({selectedClip.pathProps.trimEnd}%)
                 </label>
                 <ScrubbyNumberInput ariaLabel="Path Trim End" step={1} unit="%" value={selectedClip.pathProps.trimEnd}
-                  onChange={(value) => onUpdatePathProps(selectedClip.id, { trimEnd: value })}
+                  onChange={(value) => updateSelectedPathProps( { trimEnd: value })}
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
             <RgbColorControl label="Path Fill" value={selectedClip.pathProps.fillColor}
-              onChange={(fillColor) => onUpdatePathProps(selectedClip.id, { fillColor, fillGradient: undefined })} />
+              onChange={(fillColor) => updateSelectedPathProps( { fillColor, fillGradient: undefined })} />
             <GradientEditor label="Path Fill Gradient" value={selectedClip.pathProps.fillGradient}
               fallbackStart={selectedClip.pathProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.pathProps.fillColor}
               fallbackEnd={selectedClip.pathProps.strokeColor}
-              onChange={(fillGradient) => onUpdatePathProps(selectedClip.id, { fillGradient })} />
-            <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { fillColor: 'transparent', fillGradient: undefined, fillOpacity: 100 })}
+              onChange={(fillGradient) => updateSelectedPathProps( { fillGradient })} />
+            <button type="button" onClick={() => updateSelectedPathProps( { fillColor: 'transparent', fillGradient: undefined, fillOpacity: 100 })}
               className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">Clear Path Fill</button>
             <label className="block space-y-1">
               <span className="flex justify-between text-[10px] text-[#9BA1AD]"><span>Fill Opacity</span><span className="font-mono text-[#C4B5FD]">{selectedClip.pathProps.fillOpacity ?? 100}%</span></span>
               <input type="range" min={0} max={100} step={1} value={selectedClip.pathProps.fillOpacity ?? 100}
-                onChange={(event) => onUpdatePathProps(selectedClip.id, { fillOpacity: Number(event.target.value) })}
+                onChange={(event) => updateSelectedPathProps( { fillOpacity: Number(event.target.value) })}
                 className="w-full accent-[#8B5CF6]" />
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { closed: !selectedClip.pathProps!.closed })}
+              <button type="button" onClick={() => updateSelectedPathProps( { closed: !selectedClip.pathProps!.closed })}
                 aria-pressed={selectedClip.pathProps.closed}
                 className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">
                 {selectedClip.pathProps.closed ? 'Open Path' : 'Close Path for Fill'}
               </button>
-              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { dashed: !selectedClip.pathProps!.dashed })}
+              <button type="button" onClick={() => updateSelectedPathProps( { dashed: !selectedClip.pathProps!.dashed })}
                 aria-pressed={selectedClip.pathProps.dashed}
                 className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">
                 {selectedClip.pathProps.dashed ? 'Solid Stroke' : 'Dashed Stroke'}
@@ -1971,18 +2045,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <div>
                 <label className="text-[10px] text-[#9BA1AD]">Stroke Width · {selectedClip.pathProps.strokeWidth}px</label>
                 <ScrubbyNumberInput ariaLabel="Path Stroke Width" step={0.5} value={selectedClip.pathProps.strokeWidth}
-                  onChange={(strokeWidth) => onUpdatePathProps(selectedClip.id, { strokeWidth: Math.max(0, strokeWidth) })}
+                  onChange={(strokeWidth) => updateSelectedPathProps( { strokeWidth: Math.max(0, strokeWidth) })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
               </div>
               <div className="flex items-end">
                 <RgbColorControl compact label="Path Stroke" value={selectedClip.pathProps.strokeColor}
-                  onChange={(color) => onUpdatePathProps(selectedClip.id, { strokeColor: color, strokeGradient: undefined })} />
+                  onChange={(color) => updateSelectedPathProps( { strokeColor: color, strokeGradient: undefined })} />
               </div>
             </div>
             {!selectedClip.pathProps.closed && <p className="text-[9px] text-[#D6A96A]">Close this path to render its fill. Open paths only display the stroke.</p>}
             <GradientEditor label="Path Stroke Gradient" value={selectedClip.pathProps.strokeGradient}
               fallbackStart={selectedClip.pathProps.strokeColor} fallbackEnd={selectedClip.pathProps.fillColor}
-              onChange={(strokeGradient) => onUpdatePathProps(selectedClip.id, { strokeGradient })} />
+              onChange={(strokeGradient) => updateSelectedPathProps( { strokeGradient })} />
           </div>
         )}
 
@@ -2436,7 +2510,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 aria-label="Particle Style"
                 value={selectedClip.particleProps.style}
                 onChange={(e) =>
-                  onUpdateParticleProps(selectedClip.id, {
+                  updateSelectedParticleProps( {
                     style: e.target.value as NonNullable<
                       TimelineClip['particleProps']
                     >['style'],
@@ -2457,7 +2531,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   Count ({selectedClip.particleProps.count})
                 </label>
                 <ScrubbyNumberInput ariaLabel="Particle Count" step={1} value={selectedClip.particleProps.count}
-                  onChange={(value) => onUpdateParticleProps(selectedClip.id, { count: value })}
+                  onChange={(value) => updateSelectedParticleProps( { count: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
               <div>
@@ -2465,12 +2539,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   Speed ({selectedClip.particleProps.speed}x)
                 </label>
                 <ScrubbyNumberInput ariaLabel="Particle Speed" step={0.2} unit="x" value={selectedClip.particleProps.speed}
-                  onChange={(value) => onUpdateParticleProps(selectedClip.id, { speed: value })}
+                  onChange={(value) => updateSelectedParticleProps( { speed: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
             <RgbColorControl compact label="Particle Color" value={selectedClip.particleProps.color}
-              onChange={(color) => onUpdateParticleProps(selectedClip.id, { color })} />
+              onChange={(color) => updateSelectedParticleProps( { color })} />
           </div>
         )}
 
@@ -2518,7 +2592,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-[1fr_auto] items-end gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Shape Type
                 <select aria-label="Vector Shape Type" value={selectedClip.shapeProps.shapeType}
-                  onChange={(event) => onUpdateShapeProps(selectedClip.id, { shapeType: event.target.value as NonNullable<TimelineClip['shapeProps']>['shapeType'] })}
+                  onChange={(event) => updateSelectedShapeProps( { shapeType: event.target.value as NonNullable<TimelineClip['shapeProps']>['shapeType'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-[11px] text-white">
                   {(['rect','rounded-rect','circle','ellipse','triangle','diamond','pentagon','hexagon','heptagon','octagon','star','star-6','burst','arrow','chevron','cross','plus','minus','trapezoid','parallelogram','speech-bubble','cloud','lightning','line','lower-third','ring','polygon'] as NonNullable<TimelineClip['shapeProps']>['shapeType'][]).map((shape) => (
                     <option key={shape} value={shape}>{shape.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}</option>
@@ -2540,53 +2614,53 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="font-mono-tabular text-[#C4B5FD]">{selectedClip.shapeProps.depth ?? 0}</span>
                 </div>
                 <ScrubbyNumberInput ariaLabel="3D Shape Extrusion Depth" step={1} unit="px" value={selectedClip.shapeProps.depth ?? 0}
-                  onChange={(value) => onUpdateShapeProps(selectedClip.id, { depth: value })}
+                  onChange={(value) => updateSelectedShapeProps( { depth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10px] text-[#9BA1AD]">Bevel Size · {selectedClip.shapeProps.bevelSize ?? 0}px
                     <ScrubbyNumberInput ariaLabel="3D Shape Bevel Size" step={0.5} unit="px" value={selectedClip.shapeProps.bevelSize ?? 0}
-                      onChange={(value) => onUpdateShapeProps(selectedClip.id, { bevelSize: value })}
+                      onChange={(value) => updateSelectedShapeProps( { bevelSize: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
                   <label className="text-[10px] text-[#9BA1AD]">Bevel Passes
                     <ScrubbyNumberInput ariaLabel="3D Shape Bevel Passes" step={1} value={selectedClip.shapeProps.bevelSegments ?? 3}
-                      onChange={(value) => onUpdateShapeProps(selectedClip.id, { bevelSegments: Math.round(value) })}
+                      onChange={(value) => updateSelectedShapeProps( { bevelSegments: Math.round(value) })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
                 </div>
                 <RgbColorControl compact label="Side Material" value={selectedClip.shapeProps.sideColor ?? '#334155'}
-                  onChange={(sideColor) => onUpdateShapeProps(selectedClip.id, { sideColor })} />
+                  onChange={(sideColor) => updateSelectedShapeProps( { sideColor })} />
                 <RgbColorControl compact label="Bevel Highlight" value={selectedClip.shapeProps.bevelColor ?? '#F8FAFC'}
-                  onChange={(bevelColor) => onUpdateShapeProps(selectedClip.id, { bevelColor })} />
+                  onChange={(bevelColor) => updateSelectedShapeProps( { bevelColor })} />
                 <span className="text-[9px] text-[#7E8594] block">Shape layers use editable vector outlines extruded into real beveled geometry; side material, bevel segments and bevel-edge accent remain independently adjustable.</span>
               </div>
             ) : (
               <div className="text-[10px] text-[#7E8594]">Enable the 3D switch above to extrude this shape</div>
             )}
             <RgbColorControl label="Shape Fill" value={selectedClip.shapeProps.fillColor}
-              onChange={(fillColor) => onUpdateShapeProps(selectedClip.id, { fillColor, fillGradient: undefined })} />
+              onChange={(fillColor) => updateSelectedShapeProps( { fillColor, fillGradient: undefined })} />
             <GradientEditor label="Shape Fill Gradient" value={selectedClip.shapeProps.fillGradient}
               fallbackStart={selectedClip.shapeProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.shapeProps.fillColor}
               fallbackEnd={selectedClip.shapeProps.strokeColor}
-              onChange={(fillGradient) => onUpdateShapeProps(selectedClip.id, { fillGradient })} />
+              onChange={(fillGradient) => updateSelectedShapeProps( { fillGradient })} />
             <label className="block space-y-1">
               <span className="flex justify-between text-[10px] text-[#9BA1AD]"><span>Fill Opacity</span><span className="font-mono text-[#C4B5FD]">{selectedClip.shapeProps.fillOpacity ?? 100}%</span></span>
               <input type="range" min={0} max={100} step={1} value={selectedClip.shapeProps.fillOpacity ?? 100}
-                onChange={(event) => onUpdateShapeProps(selectedClip.id, { fillOpacity: Number(event.target.value) })}
+                onChange={(event) => updateSelectedShapeProps( { fillOpacity: Number(event.target.value) })}
                 className="w-full accent-[#8B5CF6]" />
             </label>
-            <button type="button" onClick={() => onUpdateShapeProps(selectedClip.id, { fillColor: 'transparent', fillGradient: undefined, fillOpacity: 100 })}
+            <button type="button" onClick={() => updateSelectedShapeProps( { fillColor: 'transparent', fillGradient: undefined, fillOpacity: 100 })}
               className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">Clear Shape Fill</button>
             <GradientEditor label="Shape Stroke Gradient" value={selectedClip.shapeProps.strokeGradient}
               fallbackStart={selectedClip.shapeProps.strokeColor} fallbackEnd={selectedClip.shapeProps.fillColor}
-              onChange={(strokeGradient) => onUpdateShapeProps(selectedClip.id, { strokeGradient })} />
+              onChange={(strokeGradient) => updateSelectedShapeProps( { strokeGradient })} />
             <div className="flex items-center justify-between gap-2">
               <label className="text-[11px] text-[#C8CDD6]">Shape Style</label>
               <select
                 aria-label="Shape Style"
                 value={selectedClip.shapeProps.shapeType}
                 onChange={(e) =>
-                  onUpdateShapeProps(selectedClip.id, {
+                  updateSelectedShapeProps( {
                     shapeType: e.target.value as NonNullable<
                       TimelineClip['shapeProps']
                     >['shapeType'],
@@ -2633,7 +2707,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </select>
             </div>
             <RgbColorControl compact label="Shape Stroke" value={selectedClip.shapeProps.strokeColor}
-              onChange={(strokeColor) => onUpdateShapeProps(selectedClip.id, { strokeColor, strokeGradient: undefined })} />
+              onChange={(strokeColor) => updateSelectedShapeProps( { strokeColor, strokeGradient: undefined })} />
               </div>
             </details>
           </div>
