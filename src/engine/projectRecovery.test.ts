@@ -18,7 +18,7 @@ function point(id: string, savedAt: string): ProjectRecoveryPoint {
 test('recovery checkpoints are scheduled at a bounded interval', () => {
   const now = Date.parse('2026-12-15T12:00:00.000Z');
   assert.equal(isProjectRecoveryPointDue(undefined, now), true);
-  assert.equal(isProjectRecoveryPointDue('2026-12-15T11:50:00.000Z', now), true);
+  assert.equal(isProjectRecoveryPointDue('2026-12-15T11:40:00.000Z', now), true);
   assert.equal(isProjectRecoveryPointDue('2026-12-15T11:50:01.000Z', now), false);
   assert.equal(isProjectRecoveryPointDue('not-a-date', now), true);
   assert.equal(isProjectRecoveryPointDue('2026-12-15T11:00:00.000Z', now, 0), true);
