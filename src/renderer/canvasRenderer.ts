@@ -886,12 +886,12 @@ function getOrLoadVideo(
   if (nativeFrames?.length) {
     const browserVideo = cache.videos.get(src);
     if (browserVideo && !browserVideo.paused) browserVideo.pause();
-    let nearest: (typeof nativeFrames)[number] | null = null;
-    let nearestDelta = Number.POSITIVE_INFINITY;
-    nativeFrames.forEach((frame) => {
+    let nearest: NativeVideoFrame | null = null;
+    for (const frame of nativeFrames) {
       const delta = Math.abs(frame.pts - localMediaTime);
-      if (delta < nearestDelta) { nearest = frame; nearestDelta = delta; }
-    });
+      if (!nearest || delta < Math.abs(nearest.pts - localMediaTime)) nearest = frame;
+    }
+    const nearestDelta = nearest ? Math.abs(nearest.pts - localMediaTime) : Number.POSITIVE_INFINITY;
     const tolerance = Math.max(0.08, Math.min(0.2, playbackRate * 0.1));
     if (nearest && nearestDelta <= tolerance) return nearest.canvas;
   }
