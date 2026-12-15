@@ -307,6 +307,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [transitionDurationOverrides, setTransitionDurationOverrides] = useState<Record<string, string>>({});
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
+  const libraryExportBatchLimit = graphicExportSize === 4096 ? 8 : 20;
   const [selectedLibraryAssetIds, setSelectedLibraryAssetIds] = useState<string[]>([]);
   const [assetCollections, setAssetCollections] = useState<LibraryAssetCollection[]>(() => {
     try {
@@ -641,8 +642,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       setLibraryExportStatus('Select graphic, gradient-artwork or texture assets to export.');
       return;
     }
-    if (exportable.length > 50) {
-      setLibraryExportStatus('A ZIP can contain up to 50 selected assets at a time.');
+    if (exportable.length > libraryExportBatchLimit) {
+      setLibraryExportStatus('At this resolution, export up to ' + libraryExportBatchLimit + ' assets per ZIP.');
       return;
     }
 
@@ -1366,7 +1367,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </div>
                 <span className="rounded border border-[#395A7B] bg-[#1B3148] px-1.5 py-0.5 text-[9px] text-[#C0DDFB]">{ASSET_LIBRARY_ITEMS.length.toLocaleString()} library items</span>
               </div>
-              <p className="mt-1.5 text-[9px] leading-4 text-[#98ABC2]">Graphics, vector icons, transparent PNGs, textures and reusable visual assets live here—separate from the Effects library.</p>
+              <p className="mt-1.5 text-[9px] leading-4 text-[#98ABC2]">Graphics, vector icons, opaque zigzag-gradient artwork, textures and reusable visual assets live here—separate from the Effects library.</p>
               <p className="mt-2 rounded border border-[#344A63] bg-[#142236] px-2.5 py-2 text-[9px] leading-4 text-[#BBD7F5]">
                 Import GLB, GLTF, OBJ or FBX models into the Project Bin, add them to the Timeline, then choose View → Orbit 3D in the Preview Monitor.
               </p>
@@ -1706,11 +1707,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               <div className="space-y-1.5 rounded-lg border border-[#33475F] bg-[#111B29] p-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold text-[#C6DDF5]">
-                    {selectedLibraryAssetIds.length} selected <span className="font-normal text-[#8197AF]">· batch limit 50</span>
+                    {selectedLibraryAssetIds.length} selected <span className="font-normal text-[#8197AF]">· batch limit {libraryExportBatchLimit}</span>
                   </span>
                   <div className="flex gap-1">
                     <button type="button"
-                      onClick={() => setSelectedLibraryAssetIds((current) => Array.from(new Set([...current, ...filteredPacks.slice(0, packLimit).map((item) => item.id)])))}
+                      onClick={() => setSelectedLibraryAssetIds((current) => Array.from(new Set([...current, ...filteredPacks.slice(0, Math.min(packLimit, libraryExportBatchLimit)).map((item) => item.id)])))}
                       className="rounded border border-[#344B67] bg-[#17273A] px-2 py-1 text-[9px] text-[#C8DDF5] hover:bg-[#203A58]">
                       Select visible
                     </button>
@@ -1721,7 +1722,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   </div>
                 </div>
                 <button type="button" onClick={() => void exportSelectedLibraryAssets()}
-                  disabled={libraryExporting || selectedLibraryAssetIds.length === 0 || selectedLibraryAssetIds.length > 50}
+                  disabled={libraryExporting || selectedLibraryAssetIds.length === 0 || selectedLibraryAssetIds.length > libraryExportBatchLimit}
                   className="flex w-full items-center justify-center gap-1.5 rounded bg-[#235448] px-2.5 py-2 text-[10px] font-semibold text-[#D2F7E9] hover:bg-[#2E6E5D] disabled:cursor-not-allowed disabled:opacity-40">
                   {libraryExporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Package className="h-3.5 w-3.5" />}
                   {libraryExporting ? 'Exporting…' : 'Export selected assets · ZIP'}

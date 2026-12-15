@@ -124,7 +124,7 @@ async function exportGraphics() {
     '',
     '- ' + iconMasters.length + ' editable SVG icon masters, one per family.',
     '- ' + gradientMasters.length + ' gradient-texture artwork masters, one per family.',
-    '- Every item includes an SVG source and a opaque PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
+    '- Every item includes an SVG source and an opaque PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
     '- Original vector markup is kept alongside the PNG output.',
     '- Browse manifest.json for names, categories, IDs and file paths.',
     '',

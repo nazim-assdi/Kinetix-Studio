@@ -1,13 +1,14 @@
 # Kinetix downloadable asset packs
 
-Kinetix already defines 1,000 procedural texture presets, 1,000 SVG icon presets and 1,000 opaque zigzag-gradient texture artwork presets. Those definitions power the in-app previews; this exporter turns them into individual files and distributable archives.
+Kinetix already defines 1,000 procedural texture presets, 1,000 SVG icon variants and 1,000 opaque zigzag-gradient texture artwork variants. The in-app Library exposes all variants; the downloadable starter pack intentionally exports one representative master per family to keep the archive lightweight.
 
 ## What is generated
 
 ### Graphics pack
-- 1,000 editable SVG icons.
-- 1,000 full-bleed zigzag-gradient and textured graphic illustrations.
-- Each preset is exported as both SVG and opaque PNG artwork.
+- 25 editable SVG icon masters (one per family).
+- 25 full-bleed zigzag-gradient and textured artwork masters (one per family).
+- Each exported master is available as SVG and opaque PNG artwork.
+- Use the in-app multi-select ZIP export to package selected Library variants in batches.
 - PNG resolution is selectable: 2048 or 4096 pixels.
 - Includes a manifest with preset IDs, family names, descriptions and file paths.
 
@@ -33,7 +34,7 @@ Generated files are written to dist-asset-packs/. The exporter uses the existing
 ## Generate permanent downloads on GitHub
 
 Open Actions → Build Kinetix downloadable asset packs → Run workflow on the main branch. Choose:
-- graphics for all 2,000 graphic presets and their SVG/PNG exports.
+- graphics for the lightweight starter pack of 50 representative masters; use the in-app Library to export selected variants in batches.
 - pbr-family for one selected family at 2K or 4K.
 - pbr-all for the complete 1,000-material collection at 2K, split into 25 family ZIP files.
 
@@ -42,7 +43,7 @@ The workflow publishes the archives as a GitHub Release and also provides a down
 ## Formats
 
 - SVG: editable vector source.
-- PNG: opaque graphic artworks or texture maps.
+- PNG: opaque gradient-texture artworks or texture maps.
 - PBR material JSON: map references and physically based material factors.
 
 ## Camera, sound and 3D asset packs
