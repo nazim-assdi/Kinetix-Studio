@@ -934,21 +934,34 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const particleBatch = {
     count: getBatchNumberState((clip) => clip.particleProps?.count, selectedClip.particleProps?.count ?? 0),
     speed: getBatchNumberState((clip) => clip.particleProps?.speed, selectedClip.particleProps?.speed ?? 1),
+    color: getBatchStringState((clip) => clip.particleProps?.color, selectedClip.particleProps?.color ?? '#FFFFFF'),
+    style: getBatchStringState((clip) => clip.particleProps?.style, selectedClip.particleProps?.style ?? 'sparks'),
   };
   const visualizerBatch = {
     sensitivity: getBatchNumberState((clip) => clip.visualizerProps?.sensitivity, selectedClip.visualizerProps?.sensitivity ?? 1),
+    style: getBatchStringState((clip) => clip.visualizerProps?.style, selectedClip.visualizerProps?.style ?? 'bars'),
   };
   const shapeBatch = {
     depth: getBatchNumberState((clip) => clip.shapeProps?.depth ?? 0, selectedClip.shapeProps?.depth ?? 0),
     bevelSize: getBatchNumberState((clip) => clip.shapeProps?.bevelSize ?? 0, selectedClip.shapeProps?.bevelSize ?? 0),
     bevelSegments: getBatchNumberState((clip) => clip.shapeProps?.bevelSegments ?? 3, selectedClip.shapeProps?.bevelSegments ?? 3),
     fillOpacity: getBatchNumberState((clip) => clip.shapeProps?.fillOpacity ?? 100, selectedClip.shapeProps?.fillOpacity ?? 100),
+    shapeType: getBatchStringState((clip) => clip.shapeProps?.shapeType, selectedClip.shapeProps?.shapeType ?? 'rect'),
+    fillColor: getBatchStringState((clip) => clip.shapeProps?.fillColor, selectedClip.shapeProps?.fillColor ?? '#FFFFFF'),
+    strokeColor: getBatchStringState((clip) => clip.shapeProps?.strokeColor, selectedClip.shapeProps?.strokeColor ?? '#000000'),
+    sideColor: getBatchStringState((clip) => clip.shapeProps?.sideColor, selectedClip.shapeProps?.sideColor ?? '#334155'),
+    bevelColor: getBatchStringState((clip) => clip.shapeProps?.bevelColor, selectedClip.shapeProps?.bevelColor ?? '#F8FAFC'),
   };
   const pathBatch = {
     trimStart: getBatchNumberState((clip) => clip.pathProps?.trimStart, selectedClip.pathProps?.trimStart ?? 0),
     trimEnd: getBatchNumberState((clip) => clip.pathProps?.trimEnd, selectedClip.pathProps?.trimEnd ?? 100),
     strokeWidth: getBatchNumberState((clip) => clip.pathProps?.strokeWidth, selectedClip.pathProps?.strokeWidth ?? 1),
     fillOpacity: getBatchNumberState((clip) => clip.pathProps?.fillOpacity ?? 100, selectedClip.pathProps?.fillOpacity ?? 100),
+    fillColor: getBatchStringState((clip) => clip.pathProps?.fillColor, selectedClip.pathProps?.fillColor ?? '#FFFFFF'),
+    strokeColor: getBatchStringState((clip) => clip.pathProps?.strokeColor, selectedClip.pathProps?.strokeColor ?? '#000000'),
+  };
+  const solidBatch = {
+    color: getBatchStringState((clip) => clip.solidProps?.color, selectedClip.solidProps?.color ?? '#FFFFFF'),
   };
   const cameraBatch = {
     lookAtX: getBatchNumberState((clip) => clip.cameraProps?.lookAtX ?? 0, selectedClip.cameraProps?.lookAtX ?? 0),
@@ -975,6 +988,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     coneFeather: getBatchNumberState((clip) => clip.lightProps?.coneFeather ?? 25, selectedClip.lightProps?.coneFeather ?? 25),
     areaSize: getBatchNumberState((clip) => clip.lightProps?.areaSize ?? 140, selectedClip.lightProps?.areaSize ?? 140),
     goboScale: getBatchNumberState((clip) => clip.lightProps?.goboScale ?? 1, selectedClip.lightProps?.goboScale ?? 1),
+    lightType: getBatchStringState((clip) => clip.lightProps?.lightType, selectedClip.lightProps?.lightType ?? 'point'),
+    color: getBatchStringState((clip) => clip.lightProps?.color, selectedClip.lightProps?.color ?? '#FFFFFF'),
+    falloffMode: getBatchStringState((clip) => clip.lightProps?.falloffMode, selectedClip.lightProps?.falloffMode ?? 'smooth'),
+    goboPattern: getBatchStringState((clip) => clip.lightProps?.goboPattern, selectedClip.lightProps?.goboPattern ?? 'none'),
   };
   const audioBatch = {
     volume: getBatchNumberState((clip) => evaluateClipTransform(clip, playheadTime).volume ?? clip.volume, currentTransform.volume ?? selectedClip.volume ?? 100, audioCompatibleSelectedIds),
@@ -1859,11 +1876,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <span className="text-xs font-semibold text-[#FDE047] block">3D Light · Source &amp; Beam Controls</span>
             <label className="flex items-center justify-between gap-2 text-[11px] text-[#C8CDD6]">
               <span>Light Type</span>
-              <select aria-label="Light Type" value={selectedClip.lightProps.lightType}
+              <select aria-label="Light Type" value={lightBatch.lightType.mixed ? "" : selectedClip.lightProps.lightType}
                 onChange={(event) => updateSelectedLightProps( {
                   lightType: event.target.value as NonNullable<TimelineClip['lightProps']>['lightType'],
                 })}
                 className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]">
+                <option value="" disabled>Mixed values</option>
                 <option value="point">Point / Omni</option>
                 <option value="spot">Spot</option>
                 <option value="parallel">Directional / Parallel</option>
@@ -1879,7 +1897,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   onChange={(value) => updateSelectedLightProps( { intensity: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
               </label>
-              <RgbColorControl compact label="Light Color" value={selectedClip.lightProps.color}
+              <RgbColorControl compact label="Light Color" value={selectedClip.lightProps.color} mixed={lightBatch.color.mixed}
                 disabled={Boolean(selectedClip.lightProps.useTemperature)}
                 onChange={(color) => updateSelectedLightProps( { color })} />
             </div>
@@ -1925,18 +1943,20 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
             <div className="border-t border-[#2B303A] pt-3 space-y-2">
               <label className="block text-[10px] text-[#9BA1AD]">Falloff / Attenuation
-                <select aria-label="Light Falloff Mode" value={selectedClip.lightProps.falloffMode ?? 'smooth'}
+                <select aria-label="Light Falloff Mode" value={lightBatch.falloffMode.mixed ? '' : (selectedClip.lightProps.falloffMode ?? 'smooth')}
                   onChange={(event) => updateSelectedLightProps( { falloffMode: event.target.value as NonNullable<TimelineClip['lightProps']>['falloffMode'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                  <option value="" disabled>Mixed values</option>
                   <option value="none">None · Constant</option>
                   <option value="smooth">Smooth</option>
                   <option value="inverse-square-clamped">Inverse Square · Clamped</option>
                 </select>
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">Procedural Gobo Pattern
-                <select aria-label="Light Gobo Pattern" value={selectedClip.lightProps.goboPattern ?? 'none'}
+                <select aria-label="Light Gobo Pattern" value={lightBatch.goboPattern.mixed ? '' : (selectedClip.lightProps.goboPattern ?? 'none')}
                   onChange={(event) => updateSelectedLightProps( { goboPattern: event.target.value as NonNullable<TimelineClip['lightProps']>['goboPattern'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                  <option value="" disabled>Mixed values</option>
                   <option value="none">No Procedural Pattern</option>
                   <option value="window">Window / Frame</option>
                   <option value="blinds">Blinds</option>
@@ -2013,7 +2033,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <span className="text-xs font-semibold text-[#E6E8EC] block">
               Fill / Solid Color
             </span>
-            <RgbColorControl label="Fill Color" value={selectedClip.solidProps.color}
+            <RgbColorControl label="Fill Color" value={selectedClip.solidProps.color} mixed={solidBatch.color.mixed}
               onChange={(color) => updateSelectedSolidProps( { color, gradient: undefined })} />
             <GradientEditor label="Fill Color Gradient" value={selectedClip.solidProps.gradient}
               fallbackStart={selectedClip.solidProps.color} fallbackEnd="#3B82F6"
@@ -2046,7 +2066,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
-            <RgbColorControl label="Path Fill" value={selectedClip.pathProps.fillColor}
+            <RgbColorControl label="Path Fill" value={selectedClip.pathProps.fillColor} mixed={pathBatch.fillColor.mixed}
               onChange={(fillColor) => updateSelectedPathProps( { fillColor, fillGradient: undefined })} />
             <GradientEditor label="Path Fill Gradient" value={selectedClip.pathProps.fillGradient}
               fallbackStart={selectedClip.pathProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.pathProps.fillColor}
@@ -2080,7 +2100,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
               </div>
               <div className="flex items-end">
-                <RgbColorControl compact label="Path Stroke" value={selectedClip.pathProps.strokeColor}
+                <RgbColorControl compact label="Path Stroke" value={selectedClip.pathProps.strokeColor} mixed={pathBatch.strokeColor.mixed}
                   onChange={(color) => updateSelectedPathProps( { strokeColor: color, strokeGradient: undefined })} />
               </div>
             </div>
@@ -2540,7 +2560,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[11px] text-[#C8CDD6]">Emitter Style</label>
               <select
                 aria-label="Particle Style"
-                value={selectedClip.particleProps.style}
+                value={particleBatch.style.mixed ? '' : selectedClip.particleProps.style}
                 onChange={(e) =>
                   updateSelectedParticleProps( {
                     style: e.target.value as NonNullable<
@@ -2550,6 +2570,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 }
                 className="w-36 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
               >
+                <option value="" disabled>Mixed values</option>
                 <option value="sparks">Ember Sparks</option>
                 <option value="snow">Winter Snow</option>
                 <option value="bokeh">Cinema Bokeh</option>
@@ -2575,7 +2596,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
-            <RgbColorControl compact label="Particle Color" value={selectedClip.particleProps.color}
+            <RgbColorControl compact label="Particle Color" value={selectedClip.particleProps.color} mixed={particleBatch.color.mixed}
               onChange={(color) => updateSelectedParticleProps( { color })} />
           </div>
         )}
@@ -2591,7 +2612,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[11px] text-[#C8CDD6]">Style</label>
               <select
                 aria-label="Visualizer Style"
-                value={selectedClip.visualizerProps.style}
+                value={visualizerBatch.style.mixed ? '' : selectedClip.visualizerProps.style}
                 onChange={(e) =>
                   updateSelectedVisualizerProps({
                     style: e.target.value as 'bars' | 'radial' | 'waveform',
@@ -2599,6 +2620,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 }
                 className="w-36 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
               >
+                <option value="" disabled>Mixed values</option>
                 <option value="bars">Frequency Bars</option>
                 <option value="radial">Radial Polar Ring</option>
               </select>
@@ -2623,7 +2645,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             </span>
             <div className="grid grid-cols-[1fr_auto] items-end gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Shape Type
-                <select aria-label="Vector Shape Type" value={selectedClip.shapeProps.shapeType}
+                <select aria-label="Vector Shape Type" value={shapeBatch.shapeType.mixed ? '' : selectedClip.shapeProps.shapeType}
                   onChange={(event) => updateSelectedShapeProps( { shapeType: event.target.value as NonNullable<TimelineClip['shapeProps']>['shapeType'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-[11px] text-white">
                   {(['rect','rounded-rect','circle','ellipse','triangle','diamond','pentagon','hexagon','heptagon','octagon','star','star-6','burst','arrow','chevron','cross','plus','minus','trapezoid','parallelogram','speech-bubble','cloud','lightning','line','lower-third','ring','polygon'] as NonNullable<TimelineClip['shapeProps']>['shapeType'][]).map((shape) => (
@@ -2660,16 +2682,16 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
                 </div>
-                <RgbColorControl compact label="Side Material" value={selectedClip.shapeProps.sideColor ?? '#334155'}
+                <RgbColorControl compact label="Side Material" value={selectedClip.shapeProps.sideColor ?? '#334155'} mixed={shapeBatch.sideColor.mixed}
                   onChange={(sideColor) => updateSelectedShapeProps( { sideColor })} />
-                <RgbColorControl compact label="Bevel Highlight" value={selectedClip.shapeProps.bevelColor ?? '#F8FAFC'}
+                <RgbColorControl compact label="Bevel Highlight" value={selectedClip.shapeProps.bevelColor ?? '#F8FAFC'} mixed={shapeBatch.bevelColor.mixed}
                   onChange={(bevelColor) => updateSelectedShapeProps( { bevelColor })} />
                 <span className="text-[9px] text-[#7E8594] block">Shape layers use editable vector outlines extruded into real beveled geometry; side material, bevel segments and bevel-edge accent remain independently adjustable.</span>
               </div>
             ) : (
               <div className="text-[10px] text-[#7E8594]">Enable the 3D switch above to extrude this shape</div>
             )}
-            <RgbColorControl label="Shape Fill" value={selectedClip.shapeProps.fillColor}
+            <RgbColorControl label="Shape Fill" value={selectedClip.shapeProps.fillColor} mixed={shapeBatch.fillColor.mixed}
               onChange={(fillColor) => updateSelectedShapeProps( { fillColor, fillGradient: undefined })} />
             <GradientEditor label="Shape Fill Gradient" value={selectedClip.shapeProps.fillGradient}
               fallbackStart={selectedClip.shapeProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.shapeProps.fillColor}
@@ -2738,7 +2760,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </optgroup>
               </select>
             </div>
-            <RgbColorControl compact label="Shape Stroke" value={selectedClip.shapeProps.strokeColor}
+            <RgbColorControl compact label="Shape Stroke" value={selectedClip.shapeProps.strokeColor} mixed={shapeBatch.strokeColor.mixed}
               onChange={(strokeColor) => updateSelectedShapeProps( { strokeColor, strokeGradient: undefined })} />
               </div>
             </details>
