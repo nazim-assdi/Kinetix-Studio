@@ -68,8 +68,12 @@ function generatedLicense() {
 async function exportGraphics() {
   const iconFamilyCount = new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size;
   const transparentFamilyCount = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size;
-  assert(GRAPHIC_ICON_PRESETS.length === iconFamilyCount, 'Icon pack must contain one editable master per family.');
-  assert(TRANSPARENT_PNG_PRESETS.length === transparentFamilyCount, 'Transparent graphics pack must contain one editable master per family.');
+  // The in-app library exposes 40 generated variants per family. The downloadable
+  // starter pack intentionally exports one master per family to stay lightweight.
+  const iconMasters = GRAPHIC_ICON_PRESETS.filter((preset) => preset.index === 1);
+  const transparentMasters = TRANSPARENT_PNG_PRESETS.filter((preset) => preset.index === 1);
+  assert(iconMasters.length === iconFamilyCount, 'Icon pack must contain one editable master per family.');
+  assert(transparentMasters.length === transparentFamilyCount, 'Transparent graphics pack must contain one editable master per family.');
   assert(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size === GRAPHIC_ICON_PRESETS.length, 'Icon IDs must be unique.');
   assert(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size === TRANSPARENT_PNG_PRESETS.length, 'Transparent graphic IDs must be unique.');
   const root = join(outputRoot, 'graphics');
@@ -78,12 +82,12 @@ async function exportGraphics() {
     title: 'Kinetix Graphics Asset Pack',
     version: 1,
     resolution,
-    totals: { svgIcons: GRAPHIC_ICON_PRESETS.length, transparentGraphics: TRANSPARENT_PNG_PRESETS.length },
+    totals: { svgIcons: iconMasters.length, transparentGraphics: transparentMasters.length },
     assets: [],
   };
   const groups = [
-    { kind: 'icon', folder: 'icons', items: smoke ? GRAPHIC_ICON_PRESETS.slice(0, 2) : GRAPHIC_ICON_PRESETS },
-    { kind: 'png', folder: 'transparent-png', items: smoke ? TRANSPARENT_PNG_PRESETS.slice(0, 2) : TRANSPARENT_PNG_PRESETS },
+    { kind: 'icon', folder: 'icons', items: smoke ? iconMasters.slice(0, 2) : iconMasters },
+    { kind: 'png', folder: 'transparent-png', items: smoke ? transparentMasters.slice(0, 2) : transparentMasters },
   ];
   let completed = 0;
   for (const group of groups) {
@@ -110,7 +114,7 @@ async function exportGraphics() {
         description: preset.description,
       });
       completed += 1;
-      if (completed % 10 === 0) process.stdout.write('Exported ' + completed + '/' + (GRAPHIC_ICON_PRESETS.length + TRANSPARENT_PNG_PRESETS.length) + ' unique graphic masters\n');
+      if (completed % 10 === 0) process.stdout.write('Exported ' + completed + '/' + (iconMasters.length + transparentMasters.length) + ' unique graphic masters\n');
     }
   }
   await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
