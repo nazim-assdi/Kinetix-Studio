@@ -17,12 +17,6 @@ export interface LocalAiTimelineContext {
   clipCount: number;
   duration: number;
   layers: LocalAiTimelineLayer[];
-  projectName?: string;
-  sequence?: { width: number; height: number; fps: number; duration: number };
-  selectedClipIds?: string[];
-  mediaAssets?: Array<{ id: string; name: string; kind: string; duration: number; width?: number; height?: number; sizeMB: number | null; hasProxy: boolean }>;
-  tracks?: Array<{ id: string; name: string; kind: string; locked: boolean; muted: boolean; visible: boolean; clipCount: number }>;
-  projectFacts?: { assetCount: number; unusedSourceMediaCount: number; captionCueCount: number; highResolutionVideosWithoutProxy: number };
 }
 
 export interface LocalAiAction {
@@ -152,48 +146,34 @@ export function parseLocalAiEditPlan(raw: string): LocalAiEditPlan {
   if (thinkEnd >= 0) text = text.slice(thinkEnd + '</think>'.length);
   else if (text.includes('<think>')) text = text.slice(0, text.indexOf('<think>'));
   text = text.replace(/```(?:json)?/gi, '').trim();
-
-  const candidates: Array<{ summary?: unknown; actions?: unknown }> = [];
-  for (let start = 0; start < text.length; start += 1) {
-    if (text[start] !== '{') continue;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let index = start; index < text.length; index += 1) {
-      const char = text[index];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (char === '\\') escaped = true;
-        else if (char === '"') inString = false;
-        continue;
-      }
-      if (char === '"') inString = true;
-      else if (char === '{') depth += 1;
-      else if (char === '}') {
-        depth -= 1;
-        if (depth === 0) {
-          try {
-            const parsed = JSON.parse(text.slice(start, index + 1)) as { summary?: unknown; actions?: unknown };
-            if (parsed && typeof parsed === 'object' &&
-                (typeof parsed.summary === 'string' || Array.isArray(parsed.actions))) candidates.push(parsed);
-          } catch {
-            // Ignore context/example JSON and inspect the next candidate.
-          }
-          break;
-        }
-      }
-    }
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace < 0 || lastBrace <= firstBrace) {
+    throw new Error('Local AI returned no edit plan. Try a shorter instruction, such as “split the selected clip at 3 seconds”.');
   }
-  const parsed = candidates[candidates.length - 1];
-  if (!parsed) throw new Error('Local AI returned no readable response. Try a shorter instruction or ask one project question at a time.');
-  const actions = Array.isArray(parsed.actions) ? parsed.actions.filter((action): action is LocalAiAction =>
-    Boolean(action) && typeof action === 'object' &&
-    typeof (action as { actionType?: unknown }).actionType === 'string' &&
-    ALLOWED_ACTIONS.has((action as { actionType: string }).actionType)
-  ).slice(0, 32) : [];
-  const summary = typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 500) : '';
-  if (actions.length === 0 && !summary) throw new Error('Local AI could not produce a valid answer. Be more specific and include the target clip when asking for an edit.');
-  return { summary: summary || 'No timeline changes were requested.', actions };
+  const parsed = JSON.parse(text.slice(firstBrace, lastBrace + 1)) as {
+    summary?: unknown;
+    actions?: unknown;
+  };
+  const actions = Array.isArray(parsed.actions)
+    ? parsed.actions.filter((action): action is LocalAiAction =>
+        Boolean(action) &&
+        typeof action === 'object' &&
+        typeof (action as { actionType?: unknown }).actionType === 'string' &&
+        ALLOWED_ACTIONS.has((action as { actionType: string }).actionType)
+      ).slice(0, 32)
+    : [];
+  if (actions.length === 0) {
+    throw new Error(typeof parsed.summary === 'string' && parsed.summary.trim()
+      ? parsed.summary
+      : 'Local AI could not produce a valid edit action. Be more specific and select the target clip first.');
+  }
+  return {
+    summary: typeof parsed.summary === 'string' && parsed.summary.trim()
+      ? parsed.summary.trim().slice(0, 500)
+      : 'Local AI edit plan applied.',
+    actions,
+  };
 }
 
 export function getLocalAiBackend(): 'webgpu' | 'wasm' | 'loading' | 'idle' {
@@ -211,13 +191,10 @@ export async function generateLocalEditPlan(
 
   const generator = await loadGenerator();
   const system = [
-    'You are Kinetix Studio AI Project Assistant, a local-first editing assistant. Understand Bengali script, Romanized Bangla and English.',
-    'Return ONLY one valid JSON object: {"summary":"useful answer in the user language","actions":[...]} . Do not include markdown or explanations.',
-    'The supplied context includes the open project, sequence settings, media inventory, track states, timeline layers and current selection. Base project analysis on those facts only. Never invent media, durations, tracks, IDs, metadata or completed operations.',
-    'For project questions, timeline reviews, recommendations, workflow help or read-only analysis, return a concise factual summary and an empty actions array. Do not force an edit when the user only asks a question.',
-    'For editing instructions, the app executes actions on the actual timeline. Use exact targetClipId values from the supplied layer list. For batch edits, create one explicit supported action per selected clip.',
-    'Never delete a layer or remove timeline ranges unless the user explicitly asks; the app asks for confirmation before destructive changes.',
-    'Creating media bins/folders, renaming imported source files, cloud media search and batch rendering are not supported by the current local action set. Explain that limitation rather than pretending it was done.',
+    'You are Kinetix Studio, an offline video-editing director. Understand Bengali script, Romanized Bangla and English.',
+    'Return ONLY one valid JSON object: {"summary":"short result in the user language","actions":[...]} . Do not include markdown or explanations.',
+    'The app executes actions on the actual timeline. Use exact targetClipId values from the supplied layer list whenever possible. For the selected clip, use selectedClipId.',
+    'Do not invent IDs, clips, tracks, effect names, or preset IDs. Never delete a layer unless the user explicitly asks to delete/remove it.',
     'Supported actions:',
     'split_clip: {actionType:"split_clip",targetClipId,time} where time is absolute timeline seconds.',
     'trim_clip: {actionType:"trim_clip",targetClipId,trimStart,trimEnd} where trimStart and trimEnd are absolute timeline seconds; include only the edge(s) being changed.',
@@ -236,7 +213,7 @@ export async function generateLocalEditPlan(
     'If the user asks for a cut at the playhead, use context.playheadTime. If a time is not specified for an edit to a selected clip, use the playhead only when that is appropriate.',
     'If the user asks for an operation the app cannot currently perform, return {"summary":"explain the limitation in the user language","actions":[]} . Never pretend that an unsupported operation was completed.',
   ].join('\n');
-  const user = 'Complete project and timeline context:\n' + JSON.stringify(context) + '\n\nUser instruction:\n' + normalizedPrompt;
+  const user = 'Timeline context:\n' + JSON.stringify(context) + '\n\nUser instruction:\n' + normalizedPrompt;
   const output = await generator(
     [{ role: 'system', content: system }, { role: 'user', content: user }],
     { max_new_tokens: 512, do_sample: false, repetition_penalty: 1.05 },

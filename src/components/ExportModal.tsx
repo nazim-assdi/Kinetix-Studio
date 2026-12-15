@@ -17,6 +17,7 @@ import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import { Timeline3DViewport } from './Timeline3DViewport';
 import type { ProjectAsset } from '../types/editor';
 import { resolveExportRange } from '../engine/exportRange';
+import { EXPORT_QUALITY_OPTIONS, isHdr10ExportCompatible, type ExportQualityId } from '../engine/exportSettings';
 import { ensureCanvasTextFontLoaded } from '../engine/textFonts';
 import {
   createHdrTimelineCompositor,
@@ -49,7 +50,6 @@ const RESOLUTION_PRESETS = [
   { id: '4k', label: '4K UHD (3840×2160)', width: 3840, height: 2160, bitrate: 70_000_000 },
 ] as const;
 
-const EXPORT_QUALITY = 'master' as const;
 const EXPORT_PROJECT_AUTOSAVE_KEY = 'kinetix_render_project_autosave_v1';
 
 // Scene-linear finishing stays enabled with neutral defaults while its controls
@@ -112,6 +112,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [formatId, setFormatId] = useState<ExportFormatId>('h264');
+  const [exportQuality, setExportQuality] = useState<ExportQualityId>('master');
+  const [hdr10Enabled, setHdr10Enabled] = useState(false);
   const [renderScope, setRenderScope] = useState<'sequence' | 'selected-layer'>('sequence');
   const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(() => {
     try { return window.localStorage.getItem(EXPORT_PROJECT_AUTOSAVE_KEY) !== 'false'; } catch { return true; }
@@ -201,8 +203,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
   const aspectPreset = ASPECT_PRESETS.find((item) => item.id === aspectId) ?? ASPECT_PRESETS[0];
   const formatPreset = EXPORT_FORMATS.find((item) => item.id === formatId) ?? EXPORT_FORMATS[2];
-  // HDR10 controls are intentionally hidden and remain off.
-  const hdr10Active = false;
+  const hdr10Compatible = isHdr10ExportCompatible(formatId);
+  const hdr10Active = hdr10Enabled && hdr10Compatible;
   // The default scene-linear controls are neutral (0 EV / 1.0 contrast / 1.0
   // saturation). That transform is an exact identity, so avoid allocating
   // full-frame Float32 and WebGPU buffers for 4K exports until a grade changes.
@@ -419,7 +421,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fps: exportFps,
         duration: exportDuration,
         projectName: composition.name,
-        quality: EXPORT_QUALITY,
+        quality: exportQuality,
         format: formatId,
         hdr10: hdr10Active,
       });
@@ -829,7 +831,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
               >
                 <option value={24}>24 fps (Cinema)</option>
+                <option value={25}>25 fps (PAL)</option>
                 <option value={30}>30 fps (Standard)</option>
+                <option value={50}>50 fps (PAL High Motion)</option>
                 <option value={60}>60 fps (High Motion)</option>
               </select>
             </div>
@@ -841,13 +845,56 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 id="export-format-select"
                 disabled={status === 'rendering'}
                 value={formatId}
-                onChange={(e) => setFormatId(e.target.value as ExportFormatId)}
+                onChange={(e) => {
+                  const nextFormat = e.target.value as ExportFormatId;
+                  setFormatId(nextFormat);
+                  if (!isHdr10ExportCompatible(nextFormat)) setHdr10Enabled(false);
+                }}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
               >
                 {EXPORT_FORMATS.map((item) => (
                   <option key={item.id} value={item.id}>{item.label}</option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">H.264 Encoding Quality</label>
+              <select
+                id="export-quality-select"
+                disabled={status === 'rendering' || formatId !== 'h264'}
+                value={exportQuality}
+                onChange={(event) => setExportQuality(event.target.value as ExportQualityId)}
+                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
+              >
+                {EXPORT_QUALITY_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[9px] leading-relaxed text-[#768396]">
+                {formatId === 'h264'
+                  ? EXPORT_QUALITY_OPTIONS.find((option) => option.id === exportQuality)?.description
+                  : 'Quality selection is only used by the H.264 encoder. Master codecs use their fixed codec profiles.'}
+              </p>
+            </div>
+            <div className="rounded border border-[#2B303A] bg-[#14161A] px-2.5 py-2">
+              <label className={`flex items-center gap-2 text-[11px] ${hdr10Compatible ? 'text-[#DCE8F5]' : 'text-[#7D8796]'}`}>
+                <input
+                  type="checkbox"
+                  checked={hdr10Active}
+                  disabled={status === 'rendering' || !hdr10Compatible}
+                  onChange={(event) => setHdr10Enabled(event.target.checked)}
+                  className="accent-blue-500"
+                />
+                <span>HDR10 · PQ / Rec.2020</span>
+              </label>
+              <p className="mt-1 text-[9px] leading-relaxed text-[#8291A4]">
+                {hdr10Compatible
+                  ? 'Outputs a 16-bit PQ / Rec.2020 stream through the scene-linear finishing pipeline. SDR source clips remain limited by their original captured range and bit depth.'
+                  : 'Select ProRes 422 HQ / 4444 or DNxHR HQX / 444 to enable HDR10 output.'}
+              </p>
+              {hdr10Active && outW * outH >= 3840 * 2160 && (
+                <p className="mt-1 text-[9px] text-amber-200">4K HDR uses significantly more memory. Close other heavy applications before rendering on low-memory PCs.</p>
+              )}
             </div>
 
           </div>
