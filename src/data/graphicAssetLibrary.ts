@@ -50,24 +50,29 @@ const palettes = [
   ['#E46B50', '#FFE3D9', '#7D3829'], ['#51A66A', '#DFF5E2', '#245A37'],
 ] as const;
 
+const GRAPHIC_VARIANTS_PER_FAMILY = 40;
+
 function makePresets(kind: 'icon' | 'png'): GraphicAssetPreset[] {
-  return families.map((family, familyIndex) => {
-    const palette = palettes[familyIndex % palettes.length];
-    const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + family.id + '_01';
-    return {
-      id,
-      familyId: family.id,
-      familyName: family.name,
-      name: family.name,
-      description: family.desc + '. One editable ' + (kind === 'icon' ? 'vector icon' : 'transparent cutout') + ' master; recolour it after adding it to the Timeline.',
-      index: 1,
-      seed: 3571 * (familyIndex + 1) + 104729,
-      accent: palette[0],
-      base: palette[1],
-      detail: palette[2],
-      kind,
-    };
-  });
+  return families.flatMap((family, familyIndex) =>
+    Array.from({ length: GRAPHIC_VARIANTS_PER_FAMILY }, (_, variantIndex) => {
+      const index = variantIndex + 1;
+      const palette = palettes[(familyIndex + variantIndex) % palettes.length];
+      const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + family.id + '_' + String(index).padStart(2, '0');
+      return {
+        id,
+        familyId: family.id,
+        familyName: family.name,
+        name: family.name + ' · ' + String(index).padStart(2, '0'),
+        description: family.desc + '. Variation ' + String(index).padStart(2, '0') + ' with a distinct deterministic geometry and colour treatment. Add it as an editable ' + (kind === 'icon' ? 'vector icon' : 'transparent cutout') + ' and recolour it on the Timeline.',
+        index,
+        seed: 3571 * (familyIndex + 1) + 104729 * index,
+        accent: palette[0],
+        base: palette[1],
+        detail: palette[2],
+        kind,
+      };
+    })
+  );
 }
 
 export const GRAPHIC_ICON_PRESETS: readonly GraphicAssetPreset[] = makePresets('icon');
