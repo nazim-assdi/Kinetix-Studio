@@ -102,7 +102,7 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
   if (!context) return null;
   const image = context.createImageData(size, size);
   const [r0, g0, b0, r1, g1, b1] = preset.palette;
-  const timeSeed = preset.seed % 1000003
+  const timeSeed = preset.seed;
   const freq = Math.max(2, Math.round(7 * preset.scale));
   for (let y = 0; y < size; y++) {
     const v = y / size;

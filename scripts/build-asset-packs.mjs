@@ -26,7 +26,6 @@ function option(name, fallback) {
 }
 
 const pack = option('--pack', '');
-const familyId = option('--family', 'concrete');
 const resolution = Number(option('--resolution', '2048'));
 const smoke = args.includes('--smoke');
 const outputRoot = resolve('dist-asset-packs');
@@ -127,7 +126,7 @@ async function exportGraphics() {
     'All files are generated from the Kinetix Studio subject catalogue; no external stock imagery is downloaded.',
     '',
   ].join('\n'));
-  process.stdout.write('Graphics export complete: ' + completed + ' unique subjects, ' + (completed * 2) + ' SVG/PNG files.\\n');
+  process.stdout.write('Graphics export complete: ' + completed + ' unique subjects, ' + (completed * 2) + ' SVG/PNG files.\n');
 }
 
 async function exportPbrCategory(selectedCategory) {
@@ -226,12 +225,12 @@ async function exportPbrCategory(selectedCategory) {
       normalScale: [1, 1],
       textures: { baseColor: 'basecolor.png', normal: 'normal.png', roughness: 'roughness.png', metallic: 'metallic.png', height: 'height.png' },
     };
-    await writeText(join(materialFolder, 'material.json'), JSON.stringify(material, null, 2) + '\\n');
+    await writeText(join(materialFolder, 'material.json'), JSON.stringify(material, null, 2) + '\n');
     categoryManifest.materials.push(material);
     completed += 1;
-    if (completed % 5 === 0) process.stdout.write('Generated ' + completed + '/20 unique materials for ' + categoryName + '\\n');
+    if (completed % 5 === 0) process.stdout.write('Generated ' + completed + '/20 unique materials for ' + categoryName + '\n');
   }
-  await writeText(join(root, 'manifest.json'), JSON.stringify(categoryManifest, null, 2) + '\\n');
+  await writeText(join(root, 'manifest.json'), JSON.stringify(categoryManifest, null, 2) + '\n');
   await writeText(join(root, 'LICENSE.txt'), generatedLicense());
   await writeText(join(root, 'README.md'), [
     '# Kinetix PBR Materials - ' + categoryName,
@@ -243,8 +242,8 @@ async function exportPbrCategory(selectedCategory) {
     '',
     'The normal, roughness, metallic and height maps are procedurally derived from the base-colour texture; review them before final production use.',
     '',
-  ].join('\\n'));
-  process.stdout.write('PBR category export complete: ' + categoryName + ', ' + completed + ' materials, ' + (completed * 5) + ' texture maps.\\n');
+  ].join('\n'));
+  process.stdout.write('PBR category export complete: ' + categoryName + ', ' + completed + ' materials, ' + (completed * 5) + ' texture maps.\n');
 }
 
 async function main() {
@@ -262,7 +261,7 @@ async function main() {
   } else {
     assert(resolution === 2048, 'The full 1,000-material collection is limited to 2K per map. Use pbr-category for an individual 4K topic pack.');
     for (const id of categoryIds) await exportPbrCategory(id);
-    process.stdout.write('Full PBR collection complete: ' + categoryIds.length + ' topic packs, ' + PROCEDURAL_TEXTURE_PRESETS.length + ' unique materials.\\n');
+    process.stdout.write('Full PBR collection complete: ' + categoryIds.length + ' topic packs, ' + PROCEDURAL_TEXTURE_PRESETS.length + ' unique materials.\n');
   }
 }
 
