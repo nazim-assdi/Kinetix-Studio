@@ -223,6 +223,7 @@ interface ProjectBinPanelProps {
   ) => void;
   onRunAiPrompt: (prompt: string) => Promise<{ summary: string }>;
   onApplySpeechCuts: (clipId: string, speechRanges: Array<{ start: number; end: number }>) => void;
+  onApplyPaperEdit: (clipId: string, cues: Array<{ id: string; start: number; end: number; text: string }>) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -285,6 +286,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onUpdateCaptions,
   onRunAiPrompt,
   onApplySpeechCuts,
+  onApplyPaperEdit,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -2055,6 +2057,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             onCreateCaptionClip={onCreateCaptionClip}
             onUpdateCaptions={onUpdateCaptions}
             onApplySpeechCuts={onApplySpeechCuts}
+            onApplyPaperEdit={onApplyPaperEdit}
           />
         )}
 

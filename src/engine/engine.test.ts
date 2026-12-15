@@ -1220,7 +1220,7 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
 });
 
 test('creative library exposes a large unique catalog with editable graphic variants', () => {
-  assert.ok(MEGA_CATALOG.length > 11500 && MEGA_CATALOG.length <= 12000, `Expected expanded duplicate-free catalog with 1000 icon and PNG variants, got ${MEGA_CATALOG.length}`);
+  assert.ok(MEGA_CATALOG.length > 12000 && MEGA_CATALOG.length <= 13000, `Expected expanded duplicate-free catalog with 1000 icon and PNG variants plus expanded materials, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
@@ -1243,7 +1243,7 @@ test('creative library exposes a large unique catalog with editable graphic vari
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'UI Elements').length, 240);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Decorative').length, 480);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Backgrounds').length, 340);
-  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 1192);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 1672);
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Icons').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'path')));
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Captions').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'caption')));
   assert.ok(MEGA_CATALOG.filter((item) => item.assetTemplates && item.assetTemplates.length > 1).length > 2500);
@@ -3329,26 +3329,26 @@ test('Roto Brush temporal propagation returns a bounded confidence score and mat
   assert.ok(Number.isFinite(result.confidence) && result.confidence >= 0 && result.confidence <= 1);
 });
 
-test('professional procedural texture library contains 1,000 unique material presets', () => {
-  assert.equal(PROCEDURAL_TEXTURE_PRESETS.length, 1000);
-  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.id)).size, 1000);
-  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.categoryId)).size, 50);
-  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.categoryId + '|' + preset.name)).size, 1000);
-  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.seed)).size, 1000);
+test('professional procedural texture library contains 1,480 unique material presets', () => {
+  assert.equal(PROCEDURAL_TEXTURE_PRESETS.length, 1480);
+  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.id)).size, 1480);
+  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.categoryId)).size, 74);
+  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.categoryId + '|' + preset.name)).size, 1480);
+  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.seed)).size, 1480);
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) =>
     preset.name.length > 1 && preset.description.length > 30 &&
     preset.roughness >= 0.04 && preset.roughness <= 1 &&
     preset.scale > 0 && preset.palette.length === 6
   ));
-  assert.equal(PROCEDURAL_TEXTURE_CATALOG.length, 1000);
+  assert.equal(PROCEDURAL_TEXTURE_CATALOG.length, 1480);
   const catalogTextureIds = new Set(MEGA_CATALOG.filter((item) => item.category === 'Textures').map((item) => item.id));
   assert.ok(PROCEDURAL_TEXTURE_CATALOG.every((item) => catalogTextureIds.has(item.id)));
-  assert.ok(catalogTextureIds.size >= 1000, 'The complete texture catalog also retains earlier texture presets');
+  assert.ok(catalogTextureIds.size >= 1480, 'The complete texture catalog also retains earlier texture presets');
 });
 
-test('surface library contains 1,000 individually named procedural materials across topic categories', () => {
+test('surface library contains 1,480 individually named procedural materials across topic categories', () => {
   const topics = new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.category));
-  assert.equal(topics.size, 50);
+  assert.equal(topics.size, 74);
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.category.length > 4 && preset.categoryId.length > 4));
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.name.length > 1 && preset.description.includes('Individually named procedural surface')));
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.roughness >= 0.04 && preset.roughness <= 1 && preset.scale > 0));

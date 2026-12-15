@@ -1,4 +1,4 @@
-import type { TimelineClip } from '../types/editor';
+import type { CaptionCue, TimelineClip } from '../types/editor';
 import { splitClipAtTime } from './timelineOps';
 
 export interface SpeechInterval { start: number; end: number; }
@@ -18,6 +18,64 @@ export function mergeSpeechIntervals(intervals: SpeechInterval[], mergeGapSecond
     else merged.push({ ...item });
   }
   return merged;
+}
+
+
+/** Convert absolute timeline subtitle times into clipped, source-clip-relative edit ranges. */
+export function transcriptCuesToSpeechIntervals(
+  clip: Pick<TimelineClip, 'start' | 'duration'>,
+  cues: readonly Pick<CaptionCue, 'start' | 'end' | 'text'>[],
+): SpeechInterval[] {
+  const clipStart = Number.isFinite(clip.start) ? clip.start : 0;
+  const clipDuration = Number.isFinite(clip.duration) ? Math.max(0, clip.duration) : 0;
+  const clipEnd = clipStart + clipDuration;
+  const ranges = cues
+    .filter((cue) => cue && typeof cue.text === 'string' && cue.text.trim().length > 0 &&
+      Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start)
+    .map((cue) => ({
+      start: Math.max(clipStart, cue.start) - clipStart,
+      end: Math.min(clipEnd, cue.end) - clipStart,
+    }))
+    .filter((range) => range.end > range.start);
+  return mergeSpeechIntervals(ranges, 0.06, clipDuration);
+}
+
+/** Cut a clip to selected transcript lines and return those cues remapped onto the compacted edit. */
+export function createTranscriptPaperEdit(
+  clip: TimelineClip,
+  cues: readonly CaptionCue[],
+  fps: number,
+): SpeechCutResult & { mappedCues: CaptionCue[] } {
+  const safeFps = clamp(Number.isFinite(fps) ? fps : 30, 1, 240);
+  const frame = 1 / safeFps;
+  const ranges = mergeSpeechIntervals(
+    transcriptCuesToSpeechIntervals(clip, cues).map((range) => ({
+      start: Math.round(range.start * safeFps) / safeFps,
+      end: Math.round(range.end * safeFps) / safeFps,
+    })),
+    frame * 0.5,
+    clip.duration,
+  ).filter((range) => range.end - range.start >= frame);
+  const cut = createSpeechCutPieces(clip, ranges, safeFps);
+  const mappedCues = cues.flatMap((cue) => {
+    const intersections = ranges.map((range, index) => {
+      const sourceStart = clip.start + range.start;
+      const sourceEnd = clip.start + range.end;
+      const start = Math.max(cue.start, sourceStart);
+      const end = Math.min(cue.end, sourceEnd);
+      const outputClip = cut.clips[index];
+      if (!outputClip || end <= start) return null;
+      return {
+        ...cue,
+        start: Number((outputClip.start + start - sourceStart).toFixed(3)),
+        end: Number((outputClip.start + end - sourceStart).toFixed(3)),
+      };
+    }).filter((item): item is CaptionCue => Boolean(item));
+    return intersections.length > 1
+      ? intersections.map((item, index) => ({ ...item, id: cue.id + '_paper_' + index }))
+      : intersections;
+  }).sort((a, b) => a.start - b.start);
+  return { ...cut, mappedCues };
 }
 
 /** Lightweight RMS voice-activity detection; it detects activity, not phonemes. */

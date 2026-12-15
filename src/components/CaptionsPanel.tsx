@@ -18,6 +18,7 @@ interface CaptionsPanelProps {
     patch: Partial<NonNullable<TimelineClip['captionProps']>>
   ) => void;
   onApplySpeechCuts: (clipId: string, speechRanges: SpeechInterval[]) => void;
+  onApplyPaperEdit: (clipId: string, cues: CaptionCue[]) => void;
 }
 
 export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
@@ -28,6 +29,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
   onCreateCaptionClip,
   onUpdateCaptions,
   onApplySpeechCuts,
+  onApplyPaperEdit,
 }) => {
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptionMessage, setTranscriptionMessage] = useState('');
@@ -38,6 +40,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
   const [minimumSilenceSeconds, setMinimumSilenceSeconds] = useState(0.45);
   const [speechProgress, setSpeechProgress] = useState(0);
   const [speechRanges, setSpeechRanges] = useState<SpeechInterval[]>([]);
+  const [selectedPaperCueIds, setSelectedPaperCueIds] = useState<string[]>([]);
   const mediaClips = useMemo(() => allClips.filter((clip) =>
     (clip.kind === 'video' || clip.kind === 'audio') && Boolean(clip.src)
   ), [allClips]);
@@ -49,6 +52,10 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
     (selectedClip?.kind === 'caption' ? selectedClip : null) ??
     allClips.find((c) => c.kind === 'caption') ??
     null;
+  const availablePaperEditCues = selectedMedia
+    ? (captionClip?.captionProps?.cues ?? []).filter((cue) => Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
+        cue.end > cue.start && cue.end > selectedMedia.start && cue.start < selectedMedia.start + selectedMedia.duration && cue.text.trim().length > 0)
+    : [];
 
   if (!captionClip || !captionClip.captionProps) {
     return (
@@ -158,6 +165,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
             return !previous || previous.text.toLocaleLowerCase() !== cue.text.toLocaleLowerCase() || cue.start >= previous.end - 0.08;
           });
         if (uniqueCues.length) {
+          setSelectedPaperCueIds(uniqueCues.map((cue) => cue.id));
           onUpdateCaptions(captionClip.id, { cues: [...cp.cues, ...uniqueCues].sort((a, b) => a.start - b.start) });
           setTranscriptionMessage('Local Whisper generated ' + uniqueCues.length + ' subtitle cues. Speech regions are ready for review.');
         } else setTranscriptionMessage('No intelligible speech was detected. Try another language or lower the silence threshold.');
@@ -182,6 +190,20 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
       setSpeechRanges([]);
     } catch (error) {
       setTranscriptionError(error instanceof Error ? error.message : 'Could not apply speech cuts.');
+    }
+  };
+
+  const handleApplyPaperEdit = () => {
+    if (!selectedMedia) return;
+    const selectedCues = availablePaperEditCues.filter((cue) => selectedPaperCueIds.includes(cue.id));
+    if (selectedCues.length === 0) return;
+    try {
+      onApplyPaperEdit(selectedMedia.id, selectedCues);
+      setSelectedPaperCueIds([]);
+      setTranscriptionMessage('Built a transcript Paper Edit from ' + selectedCues.length + ' selected lines.');
+      setTranscriptionError('');
+    } catch (error) {
+      setTranscriptionError(error instanceof Error ? error.message : 'Could not build the Paper Edit.');
     }
   };
 
@@ -242,7 +264,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           <span>Local Whisper · Speech &amp; Silence</span>
           <span className="ml-auto rounded bg-[#12352E] px-1.5 py-0.5 text-[8px] text-[#9DE5D1]">OFFLINE AI</span>
         </div>
-        <select value={selectedMedia?.id ?? ''} onChange={(event) => { setSourceMediaId(event.target.value); setSpeechRanges([]); setTranscriptionError(''); }}
+        <select value={selectedMedia?.id ?? ''} onChange={(event) => { setSourceMediaId(event.target.value); setSpeechRanges([]); setSelectedPaperCueIds([]); setTranscriptionError(''); }}
           aria-label="Speech analysis source media" disabled={mediaClips.length === 0 || transcribing}
           className="w-full rounded border border-[#344255] bg-[#0B121C] px-2 py-1.5 text-[10px] text-white disabled:opacity-50">
           {mediaClips.length === 0 ? <option value="">Import audio/video first</option> : mediaClips.map((clip) =>
@@ -297,6 +319,55 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
         )}
         {transcriptionMessage && <p role="status" className="text-[9px] leading-4 text-[#8FD7B2]">{transcriptionMessage}</p>}
         {transcriptionError && <p role="alert" className="text-[9px] leading-4 text-[#FCA5A5]">{transcriptionError}</p>}
+      </div>
+
+      <div className="rounded-lg border border-[#34465D] bg-[#111A27] p-2.5 space-y-2" data-testid="captions-paper-edit">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#DCEBFF]">
+            <Scissors className="h-3.5 w-3.5 text-[#8BB9F0]" />
+            <span>Transcript Paper Edit</span>
+          </div>
+          <span className="text-[8px] text-[#8DA3BF]">{availablePaperEditCues.length} source cues</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[8px] leading-4 text-[#879BB5]">Choose lines to keep. Kinetix joins their source footage and ripple-closes the gaps.</p>
+          <div className="flex shrink-0 items-center gap-1">
+            <button type="button" onClick={() => setSelectedPaperCueIds(availablePaperEditCues.map((cue) => cue.id))}
+              disabled={availablePaperEditCues.length === 0 || transcribing}
+              className="rounded border border-[#344D6B] px-1.5 py-1 text-[8px] text-[#B9D6F5] disabled:opacity-40">All</button>
+            <button type="button" onClick={() => setSelectedPaperCueIds([])}
+              disabled={selectedPaperCueIds.length === 0}
+              className="rounded border border-[#344255] px-1.5 py-1 text-[8px] text-[#9AAFC9] disabled:opacity-40">Clear</button>
+          </div>
+        </div>
+        {availablePaperEditCues.length === 0 ? (
+          <p className="rounded border border-dashed border-[#344255] px-2 py-3 text-center text-[9px] text-[#8193A9]">
+            Transcribe locally or import an SRT to build a Paper Edit.
+          </p>
+        ) : (
+          <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
+            {availablePaperEditCues.slice(0, 120).map((cue) => (
+              <label key={cue.id} className="flex cursor-pointer items-start gap-1.5 rounded border border-[#29384B] bg-[#0D1520] px-2 py-1.5 hover:border-[#55769D]">
+                <input type="checkbox" checked={selectedPaperCueIds.includes(cue.id)}
+                  onChange={(event) => setSelectedPaperCueIds((current) => event.target.checked
+                    ? Array.from(new Set([...current, cue.id]))
+                    : current.filter((id) => id !== cue.id))}
+                  className="mt-0.5 shrink-0 accent-[#60A5FA]" />
+                <span className="min-w-0 flex-1 text-[9px] leading-4 text-[#D2DEEC]">{cue.text}</span>
+                <span className="shrink-0 text-[8px] font-mono text-[#7894B5]">{cue.start.toFixed(1)}–{cue.end.toFixed(1)}s</span>
+              </label>
+            ))}
+            {availablePaperEditCues.length > 120 && (
+              <p className="text-[8px] text-[#8193A9]">Showing first 120 of {availablePaperEditCues.length} cues. Use Select All to include the full transcript.</p>
+            )}
+          </div>
+        )}
+        <button type="button" onClick={handleApplyPaperEdit}
+          disabled={!selectedMedia || selectedPaperCueIds.length === 0 || transcribing}
+          className="flex w-full items-center justify-center gap-1.5 rounded bg-[#28527E] px-2 py-2 text-[9px] font-semibold text-white hover:bg-[#34679A] disabled:cursor-not-allowed disabled:opacity-40">
+          <Scissors className="h-3 w-3" />
+          Build Paper Edit · {availablePaperEditCues.filter((cue) => selectedPaperCueIds.includes(cue.id)).length} lines
+        </button>
       </div>
 
       <div className="grid grid-cols-2 gap-1.5">

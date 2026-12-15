@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { INITIAL_CLIPS } from '../data/demoProject';
-import { createSpeechCutPieces, detectSpeechIntervals } from './speechAnalysis';
+import { createSpeechCutPieces, createTranscriptPaperEdit, detectSpeechIntervals, transcriptCuesToSpeechIntervals } from './speechAnalysis';
 import { readPlaybackOrderedAudioSegment, WHISPER_LANGUAGES, type LocalAudioReader } from './localWhisper';
 
 test('RMS speech detector separates two spoken regions across a long pause', () => {
@@ -15,6 +15,36 @@ test('RMS speech detector separates two spoken regions across a long pause', () 
   assert.ok(ranges[0].end >= 1.78 && ranges[0].end <= 1.95);
   assert.ok(ranges[1].start <= 2.72 && ranges[1].start >= 2.55);
   assert.ok(ranges[1].end >= 3.78 && ranges[1].end <= 3.95);
+});
+
+test('transcript Paper Edit clips absolute subtitle ranges to the selected source clip', () => {
+  const ranges = transcriptCuesToSpeechIntervals({ start: 10, duration: 8 }, [
+    { start: 9, end: 11, text: 'starts before the clip' },
+    { start: 12, end: 14, text: 'first line' },
+    { start: 13.5, end: 14.5, text: 'overlapping line' },
+    { start: 15, end: 18, text: 'last line' },
+    { start: 19, end: 20, text: 'outside the clip' },
+    { start: 16, end: 17, text: '   ' },
+  ]);
+  assert.deepEqual(ranges, [{ start: 0, end: 1 }, { start: 2, end: 4.5 }, { start: 5, end: 8 }]);
+});
+
+test('transcript Paper Edit remaps selected subtitle cues to the compacted timeline', () => {
+  const source = INITIAL_CLIPS.find((clip) => clip.kind === 'image');
+  assert.ok(source);
+  const clip = { ...source, kind: 'video' as const, start: 10, duration: 10, sourceIn: 3 };
+  const result = createTranscriptPaperEdit(clip, [
+    { id: 'line_1', start: 11, end: 12, text: 'Opening line' },
+    { id: 'line_2', start: 14, end: 15, text: 'Middle line' },
+    { id: 'line_3', start: 18, end: 19, text: 'Closing line' },
+  ], 30);
+  assert.equal(result.clips.length, 3);
+  assert.deepEqual(result.clips.map((piece) => Number(piece.start.toFixed(2))), [10, 11, 12]);
+  assert.deepEqual(result.mappedCues.map((cue) => ({ id: cue.id, start: cue.start, end: cue.end })), [
+    { id: 'line_1', start: 10, end: 11 },
+    { id: 'line_2', start: 11, end: 12 },
+    { id: 'line_3', start: 12, end: 13 },
+  ]);
 });
 
 test('speech cutting keeps speech segments, removes long pauses, and packs them in order', () => {

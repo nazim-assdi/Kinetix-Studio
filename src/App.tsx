@@ -94,7 +94,7 @@ import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, updateEffectPar
 import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
 import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
 import { generateLocalEditPlan } from './engine/localAiDirector';
-import { createSpeechCutPieces, type SpeechInterval } from './engine/speechAnalysis';
+import { createSpeechCutPieces, createTranscriptPaperEdit, type SpeechInterval } from './engine/speechAnalysis';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
 import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
@@ -4457,6 +4457,45 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 3200);
   }, [clips, tracks, composition.fps, commitHistory]);
 
+  const handleApplyPaperEdit = useCallback((clipId: string, cues: Array<{ id: string; start: number; end: number; text: string }>) => {
+    const target = clips.find((clip) => clip.id === clipId);
+    if (!target || (target.kind !== 'video' && target.kind !== 'audio')) throw new Error('Select a valid audio or video source clip.');
+    const targetTrack = tracks.find((track) => track.id === target.trackId);
+    if (targetTrack?.locked) throw new Error('Unlock the selected timeline track before building a Paper Edit.');
+    const result = createTranscriptPaperEdit(target, cues, composition.fps);
+    if (result.clips.length === 0 || result.keptDuration < 1 / Math.max(1, composition.fps)) {
+      throw new Error('No usable transcript segments overlap this source clip.');
+    }
+    const selectedCueIds = new Set(cues.map((cue) => cue.id));
+    const originalEnd = target.start + target.duration;
+    const removed = result.removedDuration;
+    const nextClips = clips.flatMap((clip) => {
+      if (clip.id === target.id) return result.clips;
+      if (clip.trackId === target.trackId && clip.start >= originalEnd - 0.001 && removed > 0.001) {
+        return [{ ...clip, start: Math.max(target.start, Number((clip.start - removed).toFixed(3))) }];
+      }
+      if (clip.kind === 'caption' && clip.captionProps) {
+        const ownsSelection = clip.captionProps.cues.some((cue) => selectedCueIds.has(cue.id));
+        const keptCues = clip.captionProps.cues.flatMap((cue) => {
+          if (selectedCueIds.has(cue.id)) return [];
+          if (ownsSelection && cue.end > target.start && cue.start < originalEnd) return [];
+          if (cue.start >= originalEnd && removed > 0.001) {
+            return [{ ...cue, start: Number((cue.start - removed).toFixed(3)), end: Number((cue.end - removed).toFixed(3)) }];
+          }
+          return [cue];
+        });
+        const nextCues = (ownsSelection ? [...keptCues, ...result.mappedCues] : keptCues).sort((a, b) => a.start - b.start);
+        return [{ ...clip, captionProps: { ...clip.captionProps, cues: nextCues } }];
+      }
+      return [clip];
+    });
+    commitHistory(tracks, nextClips);
+    setSelectedClipId(result.clips[0].id);
+    setSelectedClipIds(result.clips.map((clip) => clip.id));
+    setSaveBadgeText('Paper Edit built · ' + result.clips.length + ' segments · ' + removed.toFixed(2) + 's removed');
+    window.setTimeout(() => setSaveBadgeText(null), 3200);
+  }, [clips, tracks, composition.fps, commitHistory]);
+
   // Local API-free AI Director: the model only creates a validated edit plan; Kinetix executes the edits on the real timeline.
   const handleRunAiPrompt = async (prompt: string) => {
     const selected = clips.find((c) => c.id === selectedClipId) ?? null;
@@ -5796,6 +5835,7 @@ export default function App() {
               }
               onRunAiPrompt={handleRunAiPrompt}
               onApplySpeechCuts={handleApplySpeechCuts}
+              onApplyPaperEdit={handleApplyPaperEdit}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
