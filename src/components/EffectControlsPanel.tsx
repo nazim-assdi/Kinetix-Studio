@@ -482,6 +482,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     const clip = allClips.find((item) => item.id === id);
     return Boolean(clip && selectedClip && clip.kind === selectedClip.kind && editableClipIds.includes(id));
   });
+  const canEditSelectedClip = Boolean(selectedClip && compatibleSelectedIds.includes(selectedClip.id));
+  const selectedPlayheadLocalTime = selectedClip
+    ? Math.max(0, Math.min(selectedClip.duration, playheadTime - selectedClip.start))
+    : 0;
+  const selectedPlayheadRelation = !selectedClip
+    ? 'none'
+    : playheadTime < selectedClip.start - 0.0005
+      ? 'before'
+      : playheadTime >= selectedClip.start + selectedClip.duration - 0.0005
+        ? 'after'
+        : 'inside';
+  const skippedSelectionCount = Math.max(0, selectedInspectorClipIds.length - compatibleSelectedIds.length);
   React.useEffect(() => {
     try { window.localStorage.setItem('kinetix-inspector-favorites', JSON.stringify(favoriteProperties)); } catch { /* storage may be unavailable */ }
   }, [favoriteProperties]);
@@ -512,6 +524,26 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       ? current.filter((item) => item !== prop)
       : [...current, prop]);
   };
+  const hasInspectorMotion = Boolean(selectedClip && !['audio', 'adjustment', 'camera', 'light'].includes(selectedClip.kind));
+  const hasInspectorEffects = Boolean(selectedClip && selectedClip.kind !== 'audio' && selectedClip.kind !== 'camera' && selectedClip.kind !== 'light');
+  const hasInspectorText = Boolean(selectedClip?.kind === 'text' || allClips.some((clip) => clip.kind === 'text' && Boolean(clip.textProps)));
+  const hasInspectorAudio = Boolean(selectedClip && ['audio', 'video', 'visualizer'].includes(selectedClip.kind));
+  const hasInspector3D = Boolean(selectedClip && (selectedClip.is3D || ['camera', 'light', 'particles'].includes(selectedClip.kind)));
+  const hasInspectorGraphics = Boolean(selectedClip && (
+    ['shape', 'path', 'solid', 'visualizer'].includes(selectedClip.kind) ||
+    Boolean(selectedClip.graphicAssetPresetId && selectedClip.graphicAssetKind)
+  ));
+  const hasInspectorFavorites = Boolean(hasInspectorMotion && favoriteProperties.length > 0);
+  const inspectorTabAvailability: Record<InspectorTab, boolean> = {
+    all: true,
+    motion: hasInspectorMotion,
+    effects: hasInspectorEffects,
+    text: hasInspectorText,
+    audio: hasInspectorAudio,
+    '3d': hasInspector3D,
+    graphics: hasInspectorGraphics,
+    favorites: hasInspectorFavorites,
+  };
   const inspectorTabs: { id: InspectorTab; label: string }[] = [
     { id: 'all', label: 'All' },
     { id: 'motion', label: 'Motion' },
@@ -521,7 +553,22 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     { id: '3d', label: '3D' },
     { id: 'graphics', label: 'Graphics' },
     { id: 'favorites', label: '★ Saved' },
-  ];
+  ].filter((tab) => !selectedClip || inspectorTabAvailability[tab.id]);
+  React.useEffect(() => {
+    if (!selectedClip) return;
+    const nextTab: InspectorTab = selectedClip.kind === 'audio' || selectedClip.kind === 'visualizer'
+      ? 'audio'
+      : selectedClip.kind === 'text' || selectedClip.kind === 'caption'
+        ? 'text'
+        : selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.is3D || selectedClip.kind === 'particles'
+          ? '3d'
+          : ['shape', 'path', 'solid'].includes(selectedClip.kind)
+            ? 'graphics'
+            : selectedClip.kind === 'adjustment'
+              ? 'effects'
+              : 'motion';
+    setActiveInspectorTab(nextTab);
+  }, [selectedClip?.id, selectedClip?.kind, selectedClip?.is3D]);
   const renderInspectorTools = () => (
     <div className="kinetix-inspector-tools shrink-0">
       <div className="kinetix-inspector-search-row">
@@ -556,6 +603,31 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           >{tab.label}{tab.id === 'favorites' && favoriteProperties.length > 0 ? <span>{favoriteProperties.length}</span> : null}</button>
         ))}
       </div>
+      {selectedClip && (
+        <div className="kinetix-inspector-context" aria-label="Selected clip context">
+          <div className="kinetix-inspector-context-main">
+            <span className="kinetix-inspector-context-label">PLAYHEAD</span>
+            <span className={'kinetix-inspector-context-state is-' + selectedPlayheadRelation}>
+              {selectedPlayheadRelation === 'inside' ? 'ON CLIP' : selectedPlayheadRelation === 'before' ? 'BEFORE IN' : 'AT / AFTER OUT'}
+            </span>
+            <span className="kinetix-inspector-context-time">
+              {selectedPlayheadLocalTime.toFixed(2)}s <span>/</span> {selectedClip.duration.toFixed(2)}s
+            </span>
+          </div>
+          <div className="kinetix-inspector-context-actions">
+            <button type="button" onClick={() => onSeek(selectedClip.start)} title="Move playhead to selected clip In point">IN</button>
+            <button type="button" onClick={() => onSeek(selectedClip.start + selectedClip.duration)} title="Move playhead to selected clip Out point">OUT</button>
+          </div>
+          {!canEditSelectedClip && (
+            <span className="kinetix-inspector-context-lock" role="status">LOCKED · editing disabled</span>
+          )}
+        </div>
+      )}
+      {selectedClip && selectedPlayheadRelation !== 'inside' && (
+        <div className="kinetix-inspector-context-warning" role="status">
+          Keyframe actions target the clip {selectedPlayheadRelation === 'before' ? 'In' : 'Out'} boundary. Use IN / OUT to place the playhead precisely.
+        </div>
+      )}
       <div className="kinetix-inspector-layout-actions">
         <button type="button" onClick={() => setCollapsedSections(inspectorSectionIds)} className="kinetix-inspector-layout-action">Collapse sections</button>
         <button type="button" onClick={() => setCollapsedSections([])} className="kinetix-inspector-layout-action">Expand sections</button>
@@ -563,7 +635,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       </div>
       {selectedInspectorClipIds.length > 1 && (
         <div className="kinetix-inspector-batch-note">
-          {selectedInspectorClipIds.length} layers selected · compatible unlocked properties, audio and matching effects can be edited together.
+          {selectedInspectorClipIds.length} selected · {compatibleSelectedIds.length} compatible + editable
+          {skippedSelectionCount > 0 ? ` · ${skippedSelectionCount} skipped (locked or different type)` : ' · all selected layers ready'}.
+          Matching properties and effects update together.
         </div>
       )}
     </div>
@@ -2804,7 +2878,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <button
                         type="button"
                         aria-expanded={expanded}
-                        onClick={() => setExpandedAppliedEffectIds((current) => expanded ? current.filter((id) => id !== fx.id) : [...current, fx.id])}
+                        onClick={() => {
+                           setActiveInspectorTab('effects');
+                           setExpandedAppliedEffectIds((current) => expanded ? current.filter((id) => id !== fx.id) : [...current, fx.id]);
+                         }}
                         className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                       >
                         <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
