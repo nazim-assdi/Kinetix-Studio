@@ -97,7 +97,7 @@ import { generateLocalEditPlan } from './engine/localAiDirector';
 import { createSpeechCutPieces, createTranscriptPaperEdit, type SpeechInterval } from './engine/speechAnalysis';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
-import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
+import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb, saveProjectRecoveryPoint, loadProjectRecoveryPoint } from './engine/projectStorage';
 import { AUTO_PROXY_MAX_HEIGHT, getVideoPosterSize, shouldAutoGenerateProxy } from './engine/automation';
 import { orderFusionEffectIds } from './engine/fusionGraph';
 import { evaluateColorNodeGraph } from './engine/colorGraph';
@@ -962,6 +962,17 @@ export default function App() {
           try {
             await saveProjectToIndexedDb(payload);
             indexedDbSaved = true;
+            if (currentProjectId) {
+              try {
+                await saveProjectRecoveryPoint(payload, {
+                  projectId: currentProjectId,
+                  projectName: currentProjectName || composition.name,
+                  reason: 'scheduled-autosave',
+                }, { minIntervalMs: 15 * 60 * 1000 });
+              } catch (recoveryError) {
+                console.warn('Scheduled project recovery checkpoint could not be saved:', recoveryError);
+              }
+            }
           } catch (storageError) {
             console.warn('IndexedDB autosave unavailable; keeping the compact local backup:', storageError);
           }
@@ -1010,6 +1021,15 @@ export default function App() {
           }
           await saveProjectToIndexedDb(payload);
           if (currentProjectId) {
+            try {
+              await saveProjectRecoveryPoint(payload, {
+                projectId: currentProjectId,
+                projectName: currentProjectName || composition.name,
+                reason: 'scheduled-autosave',
+              }, { minIntervalMs: 15 * 60 * 1000 });
+            } catch (recoveryError) {
+              console.warn('Background recovery checkpoint could not be saved:', recoveryError);
+            }
             await saveNamedProject(payload, {
               id: currentProjectId,
               name: currentProjectName || composition.name,
@@ -4274,6 +4294,7 @@ export default function App() {
       const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument }, portableMediaCacheRef.current, true);
       const projectId = currentProjectId ?? `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
       const projectName = currentProjectName || composition.name;
+      await saveProjectRecoveryPoint(payload, { projectId, projectName, reason: 'manual-save' });
       await saveProjectToIndexedDb(payload);
       await saveNamedProject(payload, { id: projectId, name: projectName, folder: currentProjectFolder });
       setCurrentProjectId(projectId);
@@ -4305,6 +4326,27 @@ export default function App() {
   };
 
   const handleOpenLibraryProject = async (id: string, libraryName: string, libraryFolder: string) => {
+    if (currentProjectId) {
+      try {
+        const outgoing = await createPortableProjectPayload(
+          { composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument },
+          portableMediaCacheRef.current,
+          true
+        );
+        await saveProjectRecoveryPoint(outgoing, {
+          projectId: currentProjectId,
+          projectName: currentProjectName || composition.name,
+          reason: 'before-open',
+        });
+        await saveNamedProject(outgoing, {
+          id: currentProjectId,
+          name: currentProjectName || composition.name,
+          folder: currentProjectFolder,
+        });
+      } catch (recoveryError) {
+        console.warn('The current project could not be checkpointed before opening another project:', recoveryError);
+      }
+    }
     const saved = await loadNamedProject(id);
     if (!saved) throw new Error('This saved project is missing from the local project library.');
     const restored = restoreProjectMedia(saved);
@@ -4326,6 +4368,48 @@ export default function App() {
     setCurrentProjectFolder(libraryFolder || 'My Projects');
     await saveProjectToIndexedDb(restored);
     setSaveBadgeText('Project Opened');
+  };
+
+
+  const handleRecoverProject = async (
+    projectId: string,
+    projectName: string,
+    projectFolder: string,
+    payload: SavedProjectPayload
+  ) => {
+    const currentVersion = await loadNamedProject(projectId);
+    if (currentVersion) {
+      await saveProjectRecoveryPoint(currentVersion, {
+        projectId,
+        projectName,
+        reason: 'before-restore',
+      });
+    }
+    const restored = restoreProjectMedia(payload);
+    setComposition(restored.composition);
+    setCompositionStack(restored.compositionStack ?? []);
+    setSharedSceneDocument(restored.sharedSceneDocument ?? '');
+    setSharedSceneSelectedObjectId(null);
+    setAssets(restored.assets ?? INITIAL_ASSETS);
+    setTracks(restored.tracks);
+    setClips(restored.clips);
+    setPast([]);
+    setFuture([]);
+    setMarkers(restored.markers ?? []);
+    setWorkArea(restored.workArea ?? { enabled: false, inTime: 0, outTime: restored.composition.duration });
+    setSelectedClipId(restored.clips[0]?.id ?? null);
+    setSelectedClipIds([]);
+    setPlayheadTime(0);
+    setIsPlaying(false);
+    setCurrentProjectId(projectId);
+    setCurrentProjectName(projectName || restored.composition.name);
+    setCurrentProjectFolder(projectFolder || 'My Projects');
+    setHasRestorableProject(true);
+    try { window.localStorage.setItem('kinetix_current_project_id_v1', projectId); } catch { /* IndexedDB remains authoritative */ }
+    await saveNamedProject(restored, { id: projectId, name: projectName, folder: projectFolder });
+    await saveProjectToIndexedDb(restored);
+    try { window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createCompactAutosave(restored))); } catch { /* IndexedDB stores the complete recovery */ }
+    setSaveBadgeText('Recovery Point Restored');
   };
 
   const handleNewEmptyProject = () => {
@@ -6519,6 +6603,7 @@ export default function App() {
         onNewProject={handleNewEmptyProject}
         onSaveAs={handleSaveProjectAs}
         onOpenProject={handleOpenLibraryProject}
+        onRecoverProject={handleRecoverProject}
       />
 
       <AudioStudio
