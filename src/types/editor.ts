@@ -1120,6 +1120,8 @@ export interface MotionPresetItem {
   category: PresetCategory;
   description: string;
   accentColor: string;
+  /** Subject topic for browsing large, individually named asset libraries. */
+  assetSubcategory?: string;
   sfxPreset?: SfxPresetName;
   /** Real bundled sound file path; when present this is played as media, not synthesized. */
   audioAssetUrl?: string;

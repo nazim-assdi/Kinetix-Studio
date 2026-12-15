@@ -76,7 +76,7 @@ import { EffectTemplateShelf } from './EffectTemplateShelf';
 import { OnlineAssetLibrary } from './OnlineAssetLibrary';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
-import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
+import { GRAPHIC_ICON_CATALOG, GRADIENT_ARTWORK_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
 
 export type { LeftDockTab } from '../types/editor';
 
@@ -84,6 +84,7 @@ const LIBRARY_CATALOG_ITEMS = MEGA_CATALOG.filter((item) => item.category !== 'E
 const isCatalogAsset = (item: (typeof LIBRARY_CATALOG_ITEMS)[number]) =>
   Boolean(item.assetTemplate || item.assetTemplates?.length || item.texturePresetId || item.iconPresetId || item.pngAssetPresetId);
 const ASSET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter(isCatalogAsset);
+const ASSET_SUBCATEGORY_OPTIONS = Array.from(new Set(ASSET_LIBRARY_ITEMS.map((item) => item.assetSubcategory).filter((value): value is string => Boolean(value)))).sort((a, b) => a.localeCompare(b));
 const PRESET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter((item) => !isCatalogAsset(item));
 type LibraryAssetCollection = { id: string; name: string; assetIds: string[] };
 const TRANSITION_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Transition');
@@ -323,6 +324,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   });
   const [collectionNameDraft, setCollectionNameDraft] = useState('');
   const [collectionFilter, setCollectionFilter] = useState('all');
+  const [assetSubcategoryFilter, setAssetSubcategoryFilter] = useState('All');
   const [libraryExporting, setLibraryExporting] = useState(false);
   const [libraryExportStatus, setLibraryExportStatus] = useState('');
   const [recordedSfxPresets, setRecordedSfxPresets] = useState<MotionPresetItem[]>([]);
@@ -739,6 +741,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           (sfxSourceFilter === 'Recorded' ? Boolean(p.audioAssetUrl) : Boolean(p.sfxPreset))) &&
         (vendorFilter === 'All' || p.vendor === vendorFilter) &&
         (activeTab !== 'packs' && activeTab !== 'assets' || categoryFilter === 'All' || p.category === categoryFilter) &&
+        (activeTab !== 'assets' || assetSubcategoryFilter === 'All' || p.assetSubcategory === assetSubcategoryFilter) &&
         (activeTab !== 'assets' || collectionFilter === 'all' ||
           Boolean(assetCollections.find((collection) => collection.id === collectionFilter)?.assetIds.includes(p.id))) &&
         (!favoritesOnly || favoriteIds.includes(p.id)) &&
@@ -760,7 +763,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       );
     }
     return filtered;
-  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections]);
+  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections, assetSubcategoryFilter]);
   const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
     EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
   ))).map((category) => ({
@@ -1125,8 +1128,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <option value="UI Elements">UI Elements &amp; Widgets</option>
                 <option value="Decorative">Decorative Overlays</option>
                 <option value="Textures">Texture &amp; Finishing Effects</option>
-                <option value="Icon Sets">Vector Icons · 1,000 variants</option>
-                <option value="PNG Assets">Zigzag Gradient Textures · 1,000 variants</option>
+                <option value="Icon Sets">Vector Icons · 1,000 unique designs</option>
+                <option value="PNG Assets">Zigzag Gradient Artwork · 1,000 unique designs</option>
                 <option value="Shapes">Vector Shapes</option>
                 <option value="Backgrounds">Backgrounds &amp; Solids</option>
                 <option value="Particles">Particles &amp; Atmosphere</option>
@@ -1136,6 +1139,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <option value="Graphics">Graphics &amp; Motion Packs</option>
                 <option value="3D Rig">3D Camera &amp; Light Rigs</option>
               </select>}
+              {activeTab === 'assets' && (
+                <select
+                  aria-label="Filter Asset Subject"
+                  value={assetSubcategoryFilter}
+                  onChange={(event) => { setAssetSubcategoryFilter(event.target.value); setPackLimit(60); }}
+                  className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
+                >
+                  <option value="All">All subject topics ({ASSET_SUBCATEGORY_OPTIONS.length})</option>
+                  {ASSET_SUBCATEGORY_OPTIONS.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
+                </select>
+              )}
             </div>
           )}
         </div>
@@ -1441,30 +1455,30 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#9CB0CA]">One editable SVG master per icon family. Add it to the Timeline, then change its artwork colour without creating another preset. Export SVG or transparent PNG.</p>
+                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 individually designed subject icons across technology, nature, transport, science, business, tools, lifestyle and more. Each icon has its own vector geometry; export SVG or transparent PNG.</p>
                 <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
-                  Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} icons
+                  Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} unique icons
                 </button>
               </div>
             </details>
             <details className="group overflow-hidden rounded border border-[#684A37] bg-[#201811]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#493524] bg-[#302216] px-2.5 py-2 text-[10px] font-semibold text-[#F2D8B5] hover:bg-[#3B2A1C]">
-                <span>Zigzag Gradient Texture Artwork<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">{TRANSPARENT_PNG_CATALOG.length} designs</span></span>
+                <span>Zigzag Gradient Texture Artwork<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">{GRADIENT_ARTWORK_CATALOG.length} designs</span></span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D0AD82] transition-transform group-open:rotate-180" />
               </summary>
               <div className="space-y-2 p-2">
                 <div className="grid grid-cols-4 gap-1">
-                  {TRANSPARENT_PNG_CATALOG.slice(0, 4).map((preset) => (
+                  {GRADIENT_ARTWORK_CATALOG.slice(0, 4).map((preset) => (
                     <div key={preset.id} className="overflow-hidden rounded border border-[#57422D] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
                       <img src={renderGraphicSvgDataUrl(preset.pngAssetPresetId ?? '', 'png') ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 full-bleed graphic artworks across 25 families, each with zigzag-gradient bands and a rotating dot, hatch, grid or wave texture. SVG stays editable; PNG exports as an opaque finished artwork.</p>
+                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 individually named subject artworks—not repeated family variants. Every design has its own silhouette and layout on an opaque zigzag-gradient background with a surface texture. SVG stays editable; PNG is ready to use.</p>
                 <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
-                  Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} gradient artworks
+                  Browse all {GRADIENT_ARTWORK_CATALOG.length.toLocaleString()} unique gradient artworks
                 </button>
               </div>
             </details>
@@ -1791,6 +1805,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           <span className="truncate text-[10px] font-semibold text-[#E6EDF7]">{preset.name}</span>
                           {(preset.sfxPreset || preset.audioAssetUrl) && <Volume2 className="h-3 w-3 shrink-0 text-[#14B8A6]" aria-label="Includes SFX" />}
                         </span>
+                        {preset.assetSubcategory && <span className="mt-0.5 inline-flex rounded bg-[#1D3046] px-1.5 py-0.5 text-[8px] font-semibold text-[#9CCBEE]">{preset.assetSubcategory}</span>}
                         <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-[#8798AD]">{preset.description}</span>
                       </span>
                       <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#91A4BA] transition-transform ${expandedPresetId === preset.id ? 'rotate-180' : ''}`} />

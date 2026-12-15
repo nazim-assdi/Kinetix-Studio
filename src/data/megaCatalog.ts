@@ -13,7 +13,7 @@ import { COLOR_PALETTES } from './colorPalettes';
 import { TEXT_ANIMATORS } from './textAnimators';
 import { EXTENDED_LIBRARY } from './extendedLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from './textureLibrary';
-import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG } from './graphicAssetLibrary';
+import { GRAPHIC_ICON_CATALOG, GRADIENT_ARTWORK_CATALOG } from './graphicAssetLibrary';
 
 export interface DaVinciLutPreset {
   id: string;
@@ -697,7 +697,7 @@ const rawMegaCatalog: MotionPresetItem[] = [
   ...EXTENDED_LIBRARY,
   ...PROCEDURAL_TEXTURE_CATALOG,
   ...GRAPHIC_ICON_CATALOG,
-  ...TRANSPARENT_PNG_CATALOG,
+  ...GRADIENT_ARTWORK_CATALOG,
 ];
 
 /** Remove duplicate shader presets while retaining genuinely different parameter variants. */

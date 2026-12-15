@@ -71,7 +71,7 @@ import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { PROCEDURAL_TEXTURE_CATALOG, PROCEDURAL_TEXTURE_PRESETS } from '../data/textureLibrary';
-import { GRAPHIC_ICON_CATALOG, GRAPHIC_ICON_PRESETS, TRANSPARENT_PNG_CATALOG, TRANSPARENT_PNG_PRESETS, renderGraphicSvgMarkup } from '../data/graphicAssetLibrary';
+import { GRAPHIC_ICON_CATALOG, GRAPHIC_ICON_PRESETS, GRADIENT_ARTWORK_CATALOG, GRADIENT_ARTWORK_PRESETS, renderGraphicSvgMarkup } from '../data/graphicAssetLibrary';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, isEffectActiveAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
@@ -1251,20 +1251,20 @@ test('creative library exposes a large unique catalog with editable graphic vari
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Transition' && item.motionVariant).length, 468);
 });
 
-test('graphic asset library exports real scalable SVG vectors for icon and PNG presets', () => {
-  const laptop = renderGraphicSvgMarkup('iconset_laptops_01', 'icon');
-  const person = renderGraphicSvgMarkup('pngasset_faceless-men_40', 'png');
-  assert.ok(laptop?.startsWith("<svg "));
-  assert.ok(person?.startsWith("<svg "));
-  assert.ok(laptop?.includes("viewBox='0 0 512 512'"));
-  assert.ok(person?.includes("aria-label='Faceless Men"));
-  assert.ok(!laptop?.includes("<image"), 'SVG output must contain vector paths, not an embedded raster');
-  assert.ok(!person?.includes("<image"), 'PNG asset family must also have a true vector SVG export');
-  assert.ok(person?.includes("viewBox='0 0 512 512'"), 'SVG viewBox must remain resolution independent');
-  assert.ok(person?.includes("width='100%' height='100%'"), 'gradient artwork must fill its scalable SVG viewport');
+test('graphic assets resolve old project IDs and export scalable, subject-specific SVG vectors', () => {
+  const icon = renderGraphicSvgMarkup('iconset_0001', 'icon');
+  const artwork = renderGraphicSvgMarkup('pngasset_0001', 'png');
+  assert.ok(icon?.startsWith("<svg "));
+  assert.ok(artwork?.startsWith("<svg "));
+  assert.ok(icon?.includes("viewBox='0 0 512 512'"));
+  assert.ok(artwork?.includes("aria-label='Laptop'"));
+  assert.ok(!icon?.includes("<image"), 'icon SVG must contain editable vector paths');
+  assert.ok(!artwork?.includes("<image"), 'gradient artwork must contain vector paths, not raster images');
+  assert.ok(artwork?.includes("width='100%' height='100%'"), 'artwork background fills the scalable SVG viewport');
   const recoloured = renderGraphicSvgMarkup('pngasset_faceless-men_40', 'png', '#FF00AA');
-  assert.ok(recoloured?.includes('#FF00AA'), 'Legacy graphic IDs should resolve and custom SVG colour should be applied');
-  assert.notEqual(recoloured, person, 'Changing the colour should change the SVG output');
+  assert.ok(recoloured?.includes('#FF00AA'), 'legacy asset IDs remain resolvable');
+  assert.notEqual(recoloured, artwork, 'legacy IDs resolve to an individual subject artwork');
+  assert.ok(renderGraphicSvgMarkup('iconset_laptops_01', 'icon'), 'older icon IDs remain resolvable');
   assert.equal(renderGraphicSvgMarkup('missing-preset', 'icon'), null);
 });
 
@@ -3355,49 +3355,45 @@ test('texture presets cover common architectural, natural, industrial and digita
   }
 });
 
-test('icon library exposes 1000 editable, categorized SVG variants across 25 families', () => {
+test('icon library exposes 1,000 individually named vector subjects with unique silhouettes', () => {
   assert.equal(GRAPHIC_ICON_PRESETS.length, 1000);
   assert.equal(GRAPHIC_ICON_CATALOG.length, 1000);
   assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size, 1000);
-  assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size, 25);
-  assert.ok(GRAPHIC_ICON_PRESETS.every((preset) => preset.kind === 'icon' && preset.description.length > 40));
-  for (const count of new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId))) {
-    assert.equal(GRAPHIC_ICON_PRESETS.filter((preset) => preset.familyId === count).length, 40, count + ' should expose 40 variants');
-  }
+  assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.category + '|' + preset.name)).size, 1000);
+  assert.ok(GRAPHIC_ICON_PRESETS.every((preset) => preset.kind === 'icon' && preset.description.includes('Individual silhouette')));
   const catalog = MEGA_CATALOG.filter((item) => item.category === 'Icon Sets');
   assert.equal(catalog.length, 1000);
   assert.ok(GRAPHIC_ICON_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.iconPresetId === item.iconPresetId)));
+  const geometry = GRAPHIC_ICON_PRESETS.map((preset) => {
+    const svg = renderGraphicSvgMarkup(preset.id, 'icon') ?? '';
+    return (svg.match(/<g transform=[\\s\\S]*?<\\/g>/)?.[0] ?? svg).replace(/#[0-9A-F]{6}/gi, '#COLOR');
+  });
+  assert.equal(new Set(geometry).size, 1000, 'icon geometry must be unique independently of palette colour');
 });
 
-test('gradient texture artwork library exposes 1000 opaque SVG masters across 25 families', () => {
-  assert.equal(TRANSPARENT_PNG_PRESETS.length, 1000);
-  assert.equal(TRANSPARENT_PNG_CATALOG.length, 1000);
-  assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size, 1000);
-  assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size, 25);
-  assert.ok(TRANSPARENT_PNG_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('opaque gradient-texture artwork')));
-  for (const familyId of new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId))) {
-    assert.equal(TRANSPARENT_PNG_PRESETS.filter((preset) => preset.familyId === familyId).length, 40, familyId + ' should expose 40 variants');
-  }
-  const families = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId));
-  for (const family of [
-    'laptops', 'desktop-pcs', 'monitors', 'all-in-one', 'tablets', 'smartphones',
-    'keyboards', 'mice', 'headphones', 'cameras', 'servers', 'networking',
-    'cloud', 'cybersecurity', 'artificial-intelligence', 'company-buildings',
-    'office-workspaces', 'office-furniture', 'faceless-men', 'faceless-women',
-    'faceless-teams', 'meetings', 'presentations', 'developers-designers', 'finance-commerce',
-  ]) assert.ok(families.has(family), family + ' PNG family should be included');
+test('gradient artwork library exposes 1,000 individually named opaque subject designs', () => {
+  assert.equal(GRADIENT_ARTWORK_PRESETS.length, 1000);
+  assert.equal(GRADIENT_ARTWORK_CATALOG.length, 1000);
+  assert.equal(new Set(GRADIENT_ARTWORK_PRESETS.map((preset) => preset.id)).size, 1000);
+  assert.equal(new Set(GRADIENT_ARTWORK_PRESETS.map((preset) => preset.category + '|' + preset.name)).size, 1000);
+  assert.ok(GRADIENT_ARTWORK_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('not a recolour')));
   const catalog = MEGA_CATALOG.filter((item) => item.category === 'PNG Assets');
   assert.equal(catalog.length, 1000);
-  assert.ok(TRANSPARENT_PNG_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.pngAssetPresetId === item.pngAssetPresetId)));
-  const artwork = renderGraphicSvgMarkup(TRANSPARENT_PNG_PRESETS[0].id, 'png');
+  assert.ok(GRADIENT_ARTWORK_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.pngAssetPresetId === item.pngAssetPresetId)));
+  const artwork = renderGraphicSvgMarkup(GRADIENT_ARTWORK_PRESETS[0].id, 'png');
   assert.ok(artwork);
   assert.match(artwork ?? '', /id='graphic-backdrop'/);
   assert.match(artwork ?? '', /id='graphic-zigzag'/);
   assert.match(artwork ?? '', /id='graphic-texture'/);
-  assert.match(artwork ?? '', /<rect width='100%' height='100%' fill='url\(#graphic-backdrop\)'\/>/);
+  assert.match(artwork ?? '', /<rect width='100%' height='100%' fill='url\\(#graphic-backdrop\\)'\\/>/);
   const icon = renderGraphicSvgMarkup(GRAPHIC_ICON_PRESETS[0].id, 'icon');
   assert.ok(icon);
-  assert.doesNotMatch(icon ?? '', /width='100%' height='100%' fill='url\(#graphic-backdrop\)'/);
+  assert.doesNotMatch(icon ?? '', /width='100%' height='100%' fill='url\\(#graphic-backdrop\\)'/);
+  const geometry = GRADIENT_ARTWORK_PRESETS.map((preset) => {
+    const svg = renderGraphicSvgMarkup(preset.id, 'png') ?? '';
+    return (svg.match(/<g transform=[\\s\\S]*?<\\/g>/)?.[0] ?? svg).replace(/#[0-9A-F]{6}/gi, '#COLOR');
+  });
+  assert.equal(new Set(geometry).size, 1000, 'artwork geometry must be unique independently of gradient colour');
 });
 
 test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {

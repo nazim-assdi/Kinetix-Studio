@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
   GRAPHIC_ICON_PRESETS,
-  TRANSPARENT_PNG_PRESETS,
+  GRADIENT_ARTWORK_PRESETS,
   renderGraphicSvgMarkup,
   renderGraphicPngDataUrl,
 } from '../src/data/graphicAssetLibrary.ts';
@@ -66,72 +66,68 @@ function generatedLicense() {
 }
 
 async function exportGraphics() {
-  const iconFamilyCount = new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size;
-  const gradientArtworkFamilyCount = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size;
-  // The in-app library exposes 40 generated variants per family. The downloadable
-  // starter pack intentionally exports one master per family to stay lightweight.
-  const iconMasters = GRAPHIC_ICON_PRESETS.filter((preset) => preset.index === 1);
-  const gradientMasters = TRANSPARENT_PNG_PRESETS.filter((preset) => preset.index === 1);
-  assert(iconMasters.length === iconFamilyCount, 'Icon pack must contain one editable master per family.');
-  assert(gradientMasters.length === gradientArtworkFamilyCount, 'Gradient-texture artworks pack must contain one editable master per family.');
-  assert(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size === GRAPHIC_ICON_PRESETS.length, 'Icon IDs must be unique.');
-  assert(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size === TRANSPARENT_PNG_PRESETS.length, 'Gradient-texture artwork IDs must be unique.');
+  const iconAssets = GRAPHIC_ICON_PRESETS;
+  const gradientAssets = GRADIENT_ARTWORK_PRESETS;
+  assert(iconAssets.length === 1000, 'Graphics pack must contain all 1,000 unique icon subjects.');
+  assert(gradientAssets.length === 1000, 'Graphics pack must contain all 1,000 unique gradient artwork subjects.');
+  assert(new Set(iconAssets.map((preset) => preset.id)).size === 1000, 'Icon IDs must be unique.');
+  assert(new Set(gradientAssets.map((preset) => preset.id)).size === 1000, 'Artwork IDs must be unique.');
   const root = join(outputRoot, 'graphics');
   await ensureDir(root);
   const manifest = {
-    title: 'Kinetix Graphics Asset Pack',
-    version: 1,
+    title: 'Kinetix Unique Graphics Library',
+    version: 2,
     resolution,
-    totals: { svgIcons: iconMasters.length, gradientTextureArtwork: gradientMasters.length },
+    totals: { uniqueVectorIcons: iconAssets.length, uniqueGradientArtworks: gradientAssets.length },
     assets: [],
   };
   const groups = [
-    { kind: 'icon', folder: 'icons', items: smoke ? iconMasters.slice(0, 2) : iconMasters },
-    { kind: 'png', folder: 'gradient-texture-artwork', items: smoke ? gradientMasters.slice(0, 2) : gradientMasters },
+    { kind: 'icon', folder: 'icons', items: smoke ? iconAssets.slice(0, 2) : iconAssets },
+    { kind: 'png', folder: 'gradient-artworks', items: smoke ? gradientAssets.slice(0, 2) : gradientAssets },
   ];
   let completed = 0;
   for (const group of groups) {
     for (const preset of group.items) {
-      const family = safeName(preset.familyId);
+      const topic = safeName(preset.category);
       const id = safeName(preset.id);
-      const folder = join(root, group.folder, family);
+      const folder = join(root, group.folder, topic);
       await ensureDir(folder);
       const svg = renderGraphicSvgMarkup(preset.id, group.kind);
       assert(svg, 'Could not render SVG preset: ' + preset.id);
       await writeFile(join(folder, id + '.svg'), svg, 'utf8');
       const pngUrl = renderGraphicPngDataUrl(preset.id, resolution, group.kind);
-      assert(pngUrl && pngUrl.startsWith('data:image/png'), 'Could not render opaque PNG artwork preset: ' + preset.id);
+      assert(pngUrl && pngUrl.startsWith('data:image/png'), 'Could not render PNG artwork preset: ' + preset.id);
       await writeFile(join(folder, id + '.png'), dataUrlToBuffer(pngUrl));
       manifest.assets.push({
         id: preset.id,
         name: preset.name,
-        familyId: preset.familyId,
-        familyName: preset.familyName,
+        category: preset.category,
         kind: group.kind,
         formats: ['svg', 'png'],
-        svg: group.folder + '/' + family + '/' + id + '.svg',
-        png: group.folder + '/' + family + '/' + id + '.png',
+        svg: group.folder + '/' + topic + '/' + id + '.svg',
+        png: group.folder + '/' + topic + '/' + id + '.png',
         description: preset.description,
       });
       completed += 1;
-      if (completed % 10 === 0) process.stdout.write('Exported ' + completed + '/' + (iconMasters.length + gradientMasters.length) + ' unique graphic masters\n');
+      if (completed % 20 === 0) process.stdout.write('Exported ' + completed + '/' + (iconAssets.length + gradientAssets.length) + ' unique graphic subjects\\n');
     }
   }
-  await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\\n');
   await writeText(join(root, 'LICENSE.txt'), generatedLicense());
   await writeText(join(root, 'README.md'), [
-    '# Kinetix Graphics Asset Pack',
+    '# Kinetix Unique Graphics Library',
     '',
-    '- ' + iconMasters.length + ' editable SVG icon masters, one per family.',
-    '- ' + gradientMasters.length + ' gradient-texture artwork masters, one per family.',
-    '- Every item includes an SVG source and an opaque PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
-    '- Original vector markup is kept alongside the PNG output.',
+    '- ' + iconAssets.length + ' individually designed, editable SVG vector icons.',
+    '- ' + gradientAssets.length + ' individually designed, full-bleed zigzag-gradient artworks.',
+    '- Every subject includes an SVG source and a PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
+    '- Each item has its own geometry and subject name; assets are not produced by recolouring a small family catalogue.',
+    '- Files are organised by subject topic for browsing, not by family or variant.',
     '- Browse manifest.json for names, categories, IDs and file paths.',
     '',
-    'All files are generated from the Kinetix preset library; no external stock imagery is downloaded.',
+    'All files are generated from the Kinetix Studio subject catalogue; no external stock imagery is downloaded.',
     '',
-  ].join('\n'));
-  process.stdout.write('Graphics export complete: ' + completed + ' presets, ' + (completed * 2) + ' SVG/PNG files.\n');
+  ].join('\\n'));
+  process.stdout.write('Graphics export complete: ' + completed + ' unique subjects, ' + (completed * 2) + ' SVG/PNG files.\\n');
 }
 
 async function exportPbrFamily(selectedFamily) {
