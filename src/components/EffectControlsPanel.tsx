@@ -1058,6 +1058,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={!canEditSelection}
                   onClick={() => compatibleSelectedIds.forEach((id) => onResetTransform(id))}
                   title="Reset Transform"
                   aria-label="Reset Transform"
@@ -1098,6 +1099,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
                           type="button"
+                          disabled={!canEditSelection}
                           onClick={(event) => {
                             if (event.altKey) {
                               event.preventDefault();
@@ -1166,7 +1168,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           title={nextKeyframe ? `Next ${row.label} keyframe` : 'No next keyframe'}
                           aria-label={`Next ${row.label} keyframe`}
                           className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronRight className="w-3 h-3" /></button>
-                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit} mixed={isMixedValue}
+                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit} mixed={isMixedValue} disabled={!canEditSelection}
                           onChange={(value) => compatibleSelectedIds.forEach((id) => onUpdateProperty(id, row.prop, value))}
                           className="w-[66px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                       </div>
