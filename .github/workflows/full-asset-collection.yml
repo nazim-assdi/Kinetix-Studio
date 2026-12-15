@@ -1,7 +1,6 @@
 name: Build Full Kinetix Asset Collection
 
 on:
-  # Manual runs may create either the complete 2K or 4K set; pushes default to 2K.
   workflow_dispatch:
     inputs:
       resolution:
@@ -23,9 +22,9 @@ permissions:
 
 jobs:
   graphics:
-    name: Build graphics SVG and PNG collection
+    name: Build 2,000 unique graphic subjects
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +34,7 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-      - name: Generate 1,000 SVG icons and 1,000 transparent graphics
+      - name: Generate 1,000 unique SVG icons and 1,000 unique gradient artworks
         run: npm run assets:pack -- --pack graphics --resolution "${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}"
       - name: Zip graphics collection
         run: |
@@ -49,39 +48,64 @@ jobs:
           retention-days: 30
 
   pbr:
-    name: Build PBR family ${{ matrix.family }}
+    name: Build PBR topic ${{ matrix.category }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
-        family:
-          - concrete
-          - marble
-          - granite
-          - slate
-          - sandstone
-          - oak
-          - walnut
-          - bamboo
-          - aluminum
-          - steel
-          - copper
-          - rust
-          - leather
-          - denim
-          - linen
-          - wool
-          - paper
-          - ceramic
-          - brick
-          - glass
-          - ice
-          - water
-          - sand
-          - plaster
-          - grunge
+        category:
+          - igneous-and-volcanic-stone
+          - sedimentary-stone
+          - marble-and-veined-stone
+          - granite-and-composite-stone
+          - concrete-and-cement
+          - brick-and-masonry
+          - ceramic-and-porcelain
+          - architectural-glass
+          - crystal-and-gemstone
+          - ferrous-metals
+          - nonferrous-metals
+          - metal-finishes-and-alloys
+          - precious-and-decorative-metals
+          - softwoods
+          - hardwoods
+          - exotic-woods-and-veneers
+          - engineered-wood-and-panels
+          - bamboo-cane-and-natural-fibres
+          - cotton-and-plant-textiles
+          - wool-and-knitted-textiles
+          - silk-and-fine-textiles
+          - synthetic-textiles
+          - leather-and-hides
+          - paper-and-cardstock
+          - print-and-packaging-surfaces
+          - plastics-and-polymers
+          - rubber-and-elastomers
+          - paint-and-coatings
+          - asphalt-and-road-surfaces
+          - sand-and-granular-surfaces
+          - soil-and-earth-surfaces
+          - water-and-liquid-patterns
+          - ice-and-snow-surfaces
+          - organic-and-bio-surfaces
+          - food-and-botanical-surfaces
+          - mineral-crystals-and-ores
+          - roofing-and-exterior-surfaces
+          - interior-and-decorative-surfaces
+          - digital-and-screen-surfaces
+          - geometric-and-patterned-materials
+          - industrial-and-workshop-surfaces
+          - marine-and-coastal-surfaces
+          - automotive-and-transport-surfaces
+          - building-and-infrastructure-surfaces
+          - ceremonial-and-artisan-materials
+          - recycled-and-sustainable-materials
+          - automotive-paint-and-finishes
+          - architectural-stone-finishes
+          - studio-and-acoustic-surfaces
+          - scientific-and-technical-surfaces
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,25 +115,25 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-      - name: Generate 40 PBR materials and 200 maps
-        run: npm run assets:pack -- --pack pbr-family --family "${{ matrix.family }}" --resolution "${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}"
-      - name: Zip PBR family
+      - name: Generate 20 distinct PBR materials and 100 maps
+        run: npm run assets:pack -- --pack pbr-category --category "${{ matrix.category }}" --resolution "${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}"
+      - name: Zip PBR topic category
         run: |
           mkdir -p archives
-          (cd dist-asset-packs && zip -1 -qr "../archives/Kinetix-PBR-${{ matrix.family }}-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip" "pbr-materials/${{ matrix.family }}")
+          (cd dist-asset-packs && zip -1 -qr "../archives/Kinetix-PBR-${{ matrix.category }}-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip" "pbr-materials/${{ matrix.category }}")
       - uses: actions/upload-artifact@v4
         with:
-          name: Kinetix-Full-PBR-${{ matrix.family }}
-          path: archives/Kinetix-PBR-${{ matrix.family }}-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip
+          name: Kinetix-Full-PBR-${{ matrix.category }}
+          path: archives/Kinetix-PBR-${{ matrix.category }}-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip
           if-no-files-found: error
           retention-days: 30
 
   publish:
-    name: Publish complete asset collection
+    name: Publish complete unique asset collection
     runs-on: ubuntu-latest
     needs: [graphics, pbr]
     steps:
-      - name: Download all graphics and PBR archives
+      - name: Download all graphics and PBR category archives
         uses: actions/download-artifact@v4
         with:
           pattern: Kinetix-Full-*
@@ -126,4 +150,4 @@ jobs:
         run: |
           gh release create "kinetix-full-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
             --title "Kinetix Full ${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }} Asset Collection #${{ github.run_number }}" \
-            --notes "Full ${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }} collection: 1,000 editable SVG icons, 1,000 transparent graphic exports and 1,000 PBR materials delivered as 25 family ZIP files (5 maps per material). Each archive contains manifests and material metadata."
+            --notes "Complete collection: 1,000 individually designed vector icons, 1,000 individually designed zigzag-gradient artworks and 1,000 distinct procedural PBR materials distributed across 50 topic-category archives. Each PBR category contains 20 unique materials with five generated maps each."

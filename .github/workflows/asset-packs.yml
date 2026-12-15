@@ -10,39 +10,13 @@ on:
         default: graphics
         options:
           - graphics
-          - pbr-family
+          - pbr-category
           - pbr-all
-      family:
-        description: Material family (used by pbr-family)
+      category:
+        description: Material topic category (used by pbr-category)
         required: true
-        type: choice
-        default: concrete
-        options:
-          - concrete
-          - marble
-          - granite
-          - slate
-          - sandstone
-          - oak
-          - walnut
-          - bamboo
-          - aluminum
-          - steel
-          - copper
-          - rust
-          - leather
-          - denim
-          - linen
-          - wool
-          - paper
-          - ceramic
-          - brick
-          - glass
-          - ice
-          - water
-          - sand
-          - plaster
-          - grunge
+        type: string
+        default: igneous-volcanic-stone
       resolution:
         description: Output resolution
         required: true
@@ -72,19 +46,19 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Generate real asset files
         run: |
-          npm run assets:pack -- --pack "${{ inputs.pack }}" --family "${{ inputs.family }}" --resolution "${{ inputs.resolution }}"
+          npm run assets:pack -- --pack "${{ inputs.pack }}" --category "${{ inputs.category }}" --resolution "${{ inputs.resolution }}"
       - name: Create downloadable archives
         shell: bash
         run: |
           mkdir -p dist-asset-packs/archives
           if [[ "${{ inputs.pack }}" == "graphics" ]]; then
             (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-Graphics-Assets-${{ inputs.resolution }}.zip" graphics)
-          elif [[ "${{ inputs.pack }}" == "pbr-family" ]]; then
-            (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-PBR-${{ inputs.family }}-${{ inputs.resolution }}.zip" "pbr-materials/${{ inputs.family }}")
+          elif [[ "${{ inputs.pack }}" == "pbr-category" ]]; then
+            (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-PBR-${{ inputs.category }}-${{ inputs.resolution }}.zip" "pbr-materials/${{ inputs.category }}")
           else
             for folder in dist-asset-packs/pbr-materials/*; do
-              family_name="$(basename "$folder")"
-              (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-PBR-${family_name}-2048.zip" "pbr-materials/${family_name}")
+              category_name="$(basename "$folder")"
+              (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-PBR-${category_name}-2048.zip" "pbr-materials/${category_name}")
             done
           fi
           (cd dist-asset-packs/archives && sha256sum *.zip > SHA256SUMS.txt)
@@ -103,4 +77,4 @@ jobs:
         run: |
           gh release create "kinetix-assets-${{ github.run_number }}" dist-asset-packs/archives/*.zip \
             --title "Kinetix Asset Pack #${{ github.run_number }}" \
-            --notes "Generated from the Kinetix Studio preset library. See the included README and manifest files for contents, map resolutions and PBR metadata."
+            --notes "Generated from the Kinetix unique-subject Library. Graphics include 1,000 distinct icons and 1,000 distinct zigzag-gradient artworks; PBR packs include individually named unique surface materials."

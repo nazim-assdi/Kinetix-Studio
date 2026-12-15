@@ -13,11 +13,11 @@ Kinetix defines 1,000 individually named SVG icon subjects and 1,000 individuall
 - Includes a manifest with preset IDs, subject topics, names, descriptions and file paths.
 
 ### PBR material packs
-- 1,000 procedural PBR material presets across the existing material taxonomy.
+- 1,000 individually named procedural PBR material subjects across 50 topic categories. The 20 materials within each topic are distinct named material concepts, not recoloured variants.
 - Each material contains seamless base-colour, tangent-space normal, roughness, metallic and height PNG maps.
 - Each material includes material.json with metallic-roughness workflow factors and relative map paths.
-- A PBR family pack contains its existing 40 material finishes. Individual PBR family packs support 2K or 4K maps.
-- The full 1,000-material collection remains available as the existing PBR collection workflow.
+- A PBR topic pack contains 20 distinct material concepts. Individual topic packs support 2K or 4K maps.
+- The full 1,000-material collection is generated as 50 topic-category ZIP archives, with 20 materials per category.
 
 The normal, roughness, metallic and height maps are procedurally derived from the base-colour texture. They are useful starting material maps, not scanned laboratory measurements; review them before final production use.
 
@@ -26,7 +26,7 @@ The normal, roughness, metallic and height maps are procedurally derived from th
 Install the project dependencies, then run:
 
     npm run assets:pack -- --pack graphics --resolution 2048
-    npm run assets:pack -- --pack pbr-family --family aluminum --resolution 4096
+    npm run assets:pack -- --pack pbr-category --category ferrous-metals --resolution 4096
     npm run assets:pack -- --pack pbr-all --resolution 2048
 
 Generated files are written to dist-asset-packs/. The exporter uses the existing preset definitions and the project's @napi-rs/canvas dependency. It does not download third-party stock images.
@@ -35,8 +35,8 @@ Generated files are written to dist-asset-packs/. The exporter uses the existing
 
 Open Actions → Build Kinetix downloadable asset packs → Run workflow on the main branch. Choose:
 - graphics for all 2,000 unique graphic subjects in SVG and PNG formats.
-- pbr-family for one selected existing PBR material family at 2K or 4K.
-- pbr-all for the complete 1,000-material PBR collection at 2K, split into separate family archives.
+- pbr-category for one selected material topic at 2K or 4K.
+- pbr-all for the complete 1,000-material PBR collection at 2K, split into 50 topic-category archives.
 
 The workflow publishes the archives as a GitHub Release and also provides a downloadable Actions artifact for graphics and individual-family runs.
 
@@ -57,9 +57,9 @@ Run `npm run assets:creative -- --pack all` to write the three folders into `dis
 
 ## Complete downloadable 2K release
 
-Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 25 PBR family packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 25 PBR family ZIPs (40 materials per family, five maps per material), and SHA-256 checksums.
+Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 25 PBR family packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 50 PBR topic ZIPs (20 unique materials per topic, five maps per material), and SHA-256 checksums.
 
-For a 4K output, use **Actions → Build Kinetix downloadable asset packs** and choose `pbr-family` or `graphics` with resolution `4096`. A complete 1,000-material 4K collection is not bundled into one giant archive; export it family-by-family to keep individual downloads manageable.
+For a 4K output, use **Actions → Build Kinetix downloadable asset packs** and choose `pbr-category` or `graphics` with resolution `4096`. A complete 1,000-material 4K collection is not bundled into one giant archive; export it topic-by-topic to keep individual downloads manageable.
 
 ## Creative collection workflow
 
