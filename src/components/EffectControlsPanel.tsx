@@ -162,6 +162,7 @@ interface EffectControlsPanelProps {
   onSetMotionPathAutoOrient?: (targetClipId: string, enabled: boolean) => void;
   onOpenGraphEditor: () => void;
   onOpenFontBrowser?: () => void;
+  onOpenEffectsLibrary?: () => void;
   onDeleteClip: (clipId: string) => void;
   panelWidth?: number;
   onSwapDockPanels?: () => void;
@@ -387,6 +388,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onSetMotionPathAutoOrient,
   onOpenGraphEditor,
   onOpenFontBrowser,
+  onOpenEffectsLibrary,
   onDeleteClip,
   panelWidth = 320,
   onSwapDockPanels,
@@ -478,11 +480,53 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const selectedInspectorClipIds = selectedClip
     ? (selectedClipIds.length > 1 && selectedClipIds.includes(selectedClip.id) ? selectedClipIds : [selectedClip.id])
     : [];
-  const compatibleSelectedIds = selectedInspectorClipIds.filter((id) => {
+  const editableSelectedIds = selectedInspectorClipIds.filter((id) => editableClipIds.includes(id));
+  const compatibleSelectedIds = editableSelectedIds.filter((id) => {
     const clip = allClips.find((item) => item.id === id);
-    return Boolean(clip && selectedClip && clip.kind === selectedClip.kind && editableClipIds.includes(id));
+    return Boolean(clip && selectedClip && clip.kind === selectedClip.kind);
   });
-  const canEditSelection = compatibleSelectedIds.length > 0;
+  const transformCompatibleSelectedIds = editableSelectedIds.filter((id) => {
+    const clip = allClips.find((item) => item.id === id);
+    return Boolean(clip && clip.kind !== 'audio' && clip.kind !== 'adjustment');
+  });
+  const audioCompatibleSelectedIds = editableSelectedIds.filter((id) => {
+    const clip = allClips.find((item) => item.id === id);
+    return Boolean(clip && (clip.kind === 'audio' || clip.kind === 'video'));
+  });
+  const effectCompatibleSelectedIds = editableSelectedIds.filter((id) => {
+    const clip = allClips.find((item) => item.id === id);
+    return Boolean(clip && !['audio', 'camera', 'light', 'null'].includes(clip.kind));
+  });
+  const canEditSelection = editableSelectedIds.length > 0;
+  const getBatchNumberState = (
+    read: (clip: TimelineClip) => number | undefined,
+    fallback: number,
+    targetIds: string[] = compatibleSelectedIds,
+  ) => {
+    const values = targetIds.map((id) => {
+      const clip = allClips.find((item) => item.id === id);
+      const value = clip ? read(clip) : undefined;
+      return Number.isFinite(value) ? Number(value) : fallback;
+    });
+    const value = values[0] ?? fallback;
+    return {
+      value,
+      mixed: values.length > 1 && values.some((item) => Math.abs(item - value) > 0.0001),
+      count: values.length,
+    };
+  };
+  const getBatchStringState = (
+    read: (clip: TimelineClip) => string | undefined,
+    fallback: string,
+    targetIds: string[] = compatibleSelectedIds,
+  ) => {
+    const values = targetIds.map((id) => {
+      const clip = allClips.find((item) => item.id === id);
+      return clip ? read(clip) ?? fallback : fallback;
+    });
+    const value = values[0] ?? fallback;
+    return { value, mixed: values.length > 1 && values.some((item) => item !== value), count: values.length };
+  };
   const selectedPlayheadLocalTime = selectedClip
     ? Math.max(0, Math.min(selectedClip.duration, playheadTime - selectedClip.start))
     : 0;
@@ -514,10 +558,43 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     compatibleSelectedIds.forEach((id) => onUpdateTextProps(id, patch));
   };
   const updateSelectedAudioProps = (patch: Parameters<EffectControlsPanelProps['onUpdateAudioProps']>[1]) => {
-    compatibleSelectedIds.forEach((id) => onUpdateAudioProps(id, patch));
+    audioCompatibleSelectedIds.forEach((id) => onUpdateAudioProps(id, patch));
   };
   const updateSelectedVisualizerProps = (patch: Partial<NonNullable<TimelineClip['visualizerProps']>>) => {
     compatibleSelectedIds.forEach((id) => onUpdateVisualizerProps(id, patch));
+  };
+  const updateSelectedShapeProps = (patch: Partial<NonNullable<TimelineClip['shapeProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdateShapeProps(id, patch));
+  };
+  const updateSelectedPathProps = (patch: Partial<NonNullable<TimelineClip['pathProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdatePathProps(id, patch));
+  };
+  const updateSelectedSolidProps = (patch: Partial<NonNullable<TimelineClip['solidProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdateSolidProps(id, patch));
+  };
+  const updateSelectedCameraProps = (patch: Partial<NonNullable<TimelineClip['cameraProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdateCameraProps(id, patch));
+  };
+  const updateSelectedLightProps = (patch: Partial<NonNullable<TimelineClip['lightProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdateLightProps(id, patch));
+  };
+  const updateSelectedParticleProps = (patch: Partial<NonNullable<TimelineClip['particleProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdateParticleProps(id, patch));
+  };
+  const updateSelectedGraphicAssetColor = (color: string) => {
+    compatibleSelectedIds.forEach((id) => {
+      const clip = allClips.find((item) => item.id === id);
+      if (clip?.graphicAssetPresetId && clip.graphicAssetKind) onUpdateGraphicAssetColor?.(id, color);
+    });
+  };
+  const updateSelectedMask = (patch: Partial<LayerMask>) => {
+    const fallback: LayerMask = { enabled: false, shape: 'rect', x: 0, y: 0, width: 65, height: 65, feather: 0, inverted: false, opacity: 100 };
+    compatibleSelectedIds.forEach((id) => {
+      const clip = allClips.find((item) => item.id === id);
+      if (!clip) return;
+      const current = evaluateClipMask(clip, playheadTime) ?? clip.mask ?? fallback;
+      onUpdateMask(id, { ...current, ...patch });
+    });
   };
   const toggleFavoriteProperty = (prop: AnimatableProperty) => {
     setFavoriteProperties((current) => current.includes(prop)
@@ -645,14 +722,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   );
 
   const [expandedExpressionKeys, setExpandedExpressionKeys] = React.useState<string[]>([]);
-  const canEditEffectParams = compatibleSelectedIds.length > 0;
+  const canEditEffectParams = effectCompatibleSelectedIds.length > 0;
   const getMatchingBatchEffects = (effectId: string): { clipId: string; effect: EffectItem }[] => {
     if (!selectedClip) return [];
     const sourceIndex = selectedClip.effects.findIndex((effect) => effect.id === effectId);
     if (sourceIndex < 0) return [];
     const sourceEffect = selectedClip.effects[sourceIndex];
     const occurrence = selectedClip.effects.slice(0, sourceIndex).filter((effect) => effect.type === sourceEffect.type).length;
-    return compatibleSelectedIds.flatMap((clipId) => {
+    return effectCompatibleSelectedIds.flatMap((clipId) => {
       const clip = allClips.find((item) => item.id === clipId);
       if (!clip) return [];
       const matching = clip.effects.filter((effect) => effect.type === sourceEffect.type)[occurrence];
