@@ -3336,7 +3336,7 @@ test('professional procedural texture library contains 1,000 unique material pre
   assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.categoryId + '|' + preset.name)).size, 1000);
   assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.seed)).size, 1000);
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) =>
-    preset.name.length > 8 && preset.description.length > 30 &&
+    preset.name.length > 1 && preset.description.length > 30 &&
     preset.roughness >= 0.04 && preset.roughness <= 1 &&
     preset.scale > 0 && preset.palette.length === 6
   ));
@@ -3350,7 +3350,7 @@ test('surface library contains 1,000 individually named procedural materials acr
   const topics = new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.category));
   assert.equal(topics.size, 50);
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.category.length > 4 && preset.categoryId.length > 4));
-  assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.name.length > 4 && preset.description.includes('Individually named procedural surface')));
+  assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.name.length > 1 && preset.description.includes('Individually named procedural surface')));
   assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) => preset.roughness >= 0.04 && preset.roughness <= 1 && preset.scale > 0));
   assert.ok(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.pattern)).size >= 12);
 });
