@@ -686,24 +686,33 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     if (!desktop?.onNativeVideoFrame) return;
     const unsubscribe = desktop.onNativeVideoFrame((frame) => {
       try {
-        const bytes = frame.rgba instanceof Uint8Array ? frame.rgba : new Uint8Array(frame.rgba);
-        if (bytes.byteLength !== frame.width * frame.height * 4 || frame.width < 2 || frame.height < 2) return;
-        const canvas = document.createElement('canvas');
-        canvas.width = frame.width;
-        canvas.height = frame.height;
+        const expectedBytes = frame.width * frame.height * 4;
+        if (frame.width < 2 || frame.height < 2) return;
+        let pixels: Uint8ClampedArray;
+        if (frame.sharedBuffer && frame.sharedBuffer.byteLength === expectedBytes) {
+          pixels = new Uint8ClampedArray(frame.sharedBuffer);
+        } else if (frame.rgba && frame.rgba.byteLength === expectedBytes) {
+          pixels = new Uint8ClampedArray(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength);
+        } else {
+          return;
+        }
+        const previous = mediaCache.nativeVideoFrames.get(frame.key) ?? [];
+        let canvas = previous[0]?.canvas;
+        if (!canvas || canvas.width !== frame.width || canvas.height !== frame.height) {
+          canvas = document.createElement('canvas');
+          canvas.width = frame.width;
+          canvas.height = frame.height;
+        }
         const context = canvas.getContext('2d');
         if (!context) return;
-        const pixels = new Uint8ClampedArray(bytes.byteLength);
-        pixels.set(bytes);
         context.putImageData(new ImageData(pixels, frame.width, frame.height), 0, 0);
-        const previous = mediaCache.nativeVideoFrames.get(frame.key) ?? [];
         if (!mediaCache.nativeVideoFrames.has(frame.key) && mediaCache.nativeVideoFrames.size >= 3) {
           const oldestKey = mediaCache.nativeVideoFrames.keys().next().value;
           if (oldestKey) mediaCache.nativeVideoFrames.delete(oldestKey);
         }
-        mediaCache.nativeVideoFrames.set(frame.key, [...previous, {
+        mediaCache.nativeVideoFrames.set(frame.key, [{
           pts: frame.pts, sequence: frame.sequence, canvas,
-        }].slice(-4));
+        }]);
         handleMediaLoaded();
       } finally {
         desktop.ackNativeVideoFrame(frame.key, frame.sessionId, frame.sequence);
@@ -734,6 +743,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         playbackRate: getClipSpeedAtLocalTime(clip, clipTime),
         direction: clip.reversed ? -1 as const : 1 as const,
         playing: isPlaying,
+        maxWidth: Math.max(160, Math.min(1280, Math.floor(composition.width * Math.max(0.25, Math.min(1, previewRenderScale, isPlaying ? 0.72 : 1)) / 2) * 2)),
+        maxHeight: Math.max(90, Math.min(720, Math.floor(composition.height * Math.max(0.25, Math.min(1, previewRenderScale, isPlaying ? 0.72 : 1)) / 2) * 2)),
       }];
     });
     const nextKeys = new Set(requests.map((request) => request.key));
@@ -744,7 +755,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     });
     nativeDecoderKeysRef.current = nextKeys;
     requests.forEach((request) => desktop.syncNativeVideoDecoder(request));
-  }, [clips, tracks, playheadTime, isPlaying, composition.fps, mediaCache, mediaCache.nativeSourcePathsVersion]);
+  }, [clips, tracks, playheadTime, isPlaying, composition.fps, composition.width, composition.height, previewRenderScale, mediaCache, mediaCache.nativeSourcePathsVersion]);
 
   useEffect(() => () => {
     nativeDecoderKeysRef.current.forEach((key) => window.kinetixDesktop?.stopNativeVideoDecoder(key));

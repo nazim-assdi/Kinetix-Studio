@@ -4,14 +4,15 @@ The desktop media pipeline has three layers:
 
 1. **Native timeline clock:** the C++17 media core validates rational frame timing, 48 kHz audio sample counts, render dimensions and bounded frame-transfer queues.
 2. **FFmpeg media services:** FFmpeg handles audio decode, proxy transcode and final export. Kinetix reads the bundled FFmpeg build's `-hwaccels` and `-encoders` reports instead of assuming a GPU feature exists.
-3. **Renderer preview:** regular timeline playback still uses Electron's Chromium media decoder. Native FFmpeg hardware decode is used for proxy generation when the bundled build exposes a compatible backend; if that backend fails to initialise for a source, Kinetix retries that proxy in software.
+3. **Renderer preview:** imported local video assets use a persistent FFmpeg decoder session and bounded RGBA frame cache. Chromium remains the compatibility fallback for assets without a usable local source path or when the native decoder cannot start. Playback tries a detected FFmpeg hardware decoder and falls back to software if it produces no frames.
 
 ## Hardware paths and fallbacks
 
 - H.264 export checks the available `h264_nvenc`, `h264_amf` and `h264_qsv` encoders. A one-frame runtime smoke test must succeed before a hardware encoder is selected for the export.
 - If no hardware encoder is compiled in, or its runtime smoke test fails, exports use the existing `libx264` software path.
 - Proxy generation prefers a platform-compatible FFmpeg hardware decoder (D3D11VA/DXVA2/CUDA/QSV on Windows, VideoToolbox on macOS, VAAPI/CUDA/QSV on Linux). If decoding fails, the exact proxy job is retried without hardware acceleration.
-- Hardware decode may still copy frames back into system memory for scaling and software H.264 proxy encoding. This is not a zero-copy GPU pipeline.
+- Hardware decode may still copy frames back into system memory for scaling and software H.264 proxy encoding. It is not a zero-copy GPU pipeline.
+- Native playback now uses a per-session `SharedArrayBuffer` when cross-origin isolation and Electron structured cloning support it. That removes an extra pixel payload copy through IPC, but the renderer still uploads pixels to its canvas from CPU memory.
 
 ## Known limits
 

@@ -11,6 +11,9 @@ export type NativeDecoderRequest = {
   playbackRate: number;
   direction: 1 | -1;
   playing: boolean;
+  maxWidth?: number;
+  maxHeight?: number;
+  sharedMemoryAvailable?: boolean;
 };
 
 export type NativeDecodedFrame = {
@@ -21,12 +24,16 @@ export type NativeDecodedFrame = {
   width: number;
   height: number;
   rgba: Uint8Array;
+  sharedBuffer?: SharedArrayBuffer;
 };
 
 type NormalizedRequest = NativeDecoderRequest & {
   sourcePath: string;
   fps: number;
   playbackRate: number;
+  maxWidth: number;
+  maxHeight: number;
+  sharedMemoryAvailable: boolean;
 };
 
 type DecoderSession = {
@@ -38,7 +45,10 @@ type DecoderSession = {
   height: number;
   frameBytes: number;
   frameBuffer: Buffer | null;
+  sharedFrameBuffer: SharedArrayBuffer | null;
   frameOffset: number;
+  hardwareDecodeArgs: string[];
+  softwareFallbackUsed: boolean;
   pendingChunk: Buffer | null;
   pendingOffset: number;
   awaitingSequence: number | null;
@@ -65,9 +75,13 @@ export function normalizeNativeDecoderRequest(input: NativeDecoderRequest): Norm
   const sourceTime = Number(input.sourceTime);
   const fps = Number(input.fps);
   const playbackRate = Number(input.playbackRate);
+  const maxWidth = input.maxWidth === undefined ? MAX_DECODE_WIDTH : Number(input.maxWidth);
+  const maxHeight = input.maxHeight === undefined ? MAX_DECODE_HEIGHT : Number(input.maxHeight);
   if (!Number.isFinite(sourceTime) || sourceTime < 0 || sourceTime > 14_400) return null;
   if (!Number.isFinite(fps) || fps < 1 || fps > 120) return null;
   if (!Number.isFinite(playbackRate) || playbackRate <= 0 || playbackRate > 8) return null;
+  if (!Number.isInteger(maxWidth) || maxWidth < 160 || maxWidth > MAX_DECODE_WIDTH ||
+      !Number.isInteger(maxHeight) || maxHeight < 90 || maxHeight > MAX_DECODE_HEIGHT) return null;
   if (input.direction !== 1 && input.direction !== -1) return null;
   if (typeof input.playing !== 'boolean') return null;
   return {
@@ -76,6 +90,9 @@ export function normalizeNativeDecoderRequest(input: NativeDecoderRequest): Norm
     sourceTime,
     fps,
     playbackRate: Math.max(0.1, Math.min(8, playbackRate)),
+    maxWidth,
+    maxHeight,
+    sharedMemoryAvailable: input.sharedMemoryAvailable === true && typeof SharedArrayBuffer !== 'undefined',
     direction: input.direction,
     playing: input.playing,
   };
@@ -99,15 +116,19 @@ function buildVideoFilter(request: NormalizedRequest): string {
   const outputFps = request.fps / request.playbackRate;
   const filters = [
     'fps=fps=' + outputFps.toFixed(6) + ':round=near',
-    "scale=w='min(" + MAX_DECODE_WIDTH + ",iw)':h='min(" + MAX_DECODE_HEIGHT + ",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    "scale=w='min(" + request.maxWidth + ",iw)':h='min(" + request.maxHeight + ",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     'format=rgba',
   ];
   if (request.playing && request.direction === -1) filters.push('reverse');
   return filters.join(',');
 }
 
-export function buildNativeDecoderArgs(request: NormalizedRequest, segment?: { start: number; duration: number }): string[] {
-  const args = ['-hide_banner', '-loglevel', 'info', '-nostdin'];
+export function buildNativeDecoderArgs(
+  request: NormalizedRequest,
+  segment?: { start: number; duration: number },
+  hardwareDecodeArgs: string[] = [],
+): string[] {
+  const args = ['-hide_banner', '-loglevel', 'info', '-nostdin', ...hardwareDecodeArgs];
   if (request.playing && request.direction === 1) args.push('-readrate', request.playbackRate.toFixed(3));
   args.push('-ss', Math.max(0, segment?.start ?? request.sourceTime).toFixed(6));
   if (segment) args.push('-t', Math.max(0.001, segment.duration).toFixed(6));
@@ -134,6 +155,7 @@ export class NativeFrameDecoderManager {
   constructor(
     private readonly ffmpegPath: () => string,
     private readonly emitFrame: (frame: NativeDecodedFrame) => void,
+    private readonly getHardwareDecodeArgs: () => Promise<string[]> = async () => [],
   ) {}
 
   async sync(input: NativeDecoderRequest): Promise<boolean> {
@@ -145,6 +167,9 @@ export class NativeFrameDecoderManager {
         existing.request.playing === request.playing &&
         existing.request.direction === request.direction &&
         existing.request.fps === request.fps &&
+        existing.request.maxWidth === request.maxWidth &&
+        existing.request.maxHeight === request.maxHeight &&
+        existing.request.sharedMemoryAvailable === request.sharedMemoryAvailable &&
         Math.abs(existing.request.playbackRate - request.playbackRate) < 0.05) {
       if (!request.playing && existing.stillFrameComplete &&
           Math.abs(existing.request.sourceTime - request.sourceTime) <= 0.5 / request.fps) return true;
@@ -154,6 +179,7 @@ export class NativeFrameDecoderManager {
       }
     }
 
+    const hardwareDecodeArgs = await this.getHardwareDecodeArgs().catch(() => []);
     this.pendingRequests.set(request.key, request);
     if (this.pendingStarts.has(request.key)) return true;
     this.pendingStarts.add(request.key);
@@ -179,7 +205,10 @@ export class NativeFrameDecoderManager {
           height: 0,
           frameBytes: 0,
           frameBuffer: null,
+          sharedFrameBuffer: null,
           frameOffset: 0,
+          hardwareDecodeArgs,
+          softwareFallbackUsed: false,
           pendingChunk: null,
           pendingOffset: 0,
           awaitingSequence: null,
@@ -241,6 +270,7 @@ export class NativeFrameDecoderManager {
     session.resumeTimer = null;
     session.pendingChunk = null;
     session.frameBuffer = null;
+    session.sharedFrameBuffer = null;
     this.sessions.delete(key);
     try {
       if (session.child && !session.child.killed) session.child.kill();
@@ -281,7 +311,8 @@ export class NativeFrameDecoderManager {
 
     let child: ChildProcess;
     try {
-      child = spawn(this.ffmpegPath(), buildNativeDecoderArgs(request, segment), {
+      const hardwareArgs = session.softwareFallbackUsed ? [] : session.hardwareDecodeArgs;
+      child = spawn(this.ffmpegPath(), buildNativeDecoderArgs(request, segment, hardwareArgs), {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -313,7 +344,15 @@ export class NativeFrameDecoderManager {
           session.width = dimensions.width;
           session.height = dimensions.height;
           session.frameBytes = dimensions.width * dimensions.height * 4;
-          session.frameBuffer = Buffer.allocUnsafe(session.frameBytes);
+          if (request.sharedMemoryAvailable && typeof SharedArrayBuffer !== 'undefined') {
+            if (!session.sharedFrameBuffer || session.sharedFrameBuffer.byteLength !== session.frameBytes) {
+              session.sharedFrameBuffer = new SharedArrayBuffer(session.frameBytes);
+            }
+            session.frameBuffer = Buffer.from(session.sharedFrameBuffer);
+          } else {
+            session.sharedFrameBuffer = null;
+            session.frameBuffer = Buffer.allocUnsafe(session.frameBytes);
+          }
           child.stdout?.resume();
         }
       }
@@ -345,8 +384,11 @@ export class NativeFrameDecoderManager {
         session.stillFrameComplete = true;
       }
       session.awaitingSequence = sequence;
-      const rgba = new Uint8Array(session.frameBytes);
-      rgba.set(session.frameBuffer);
+      const rgba = new Uint8Array(
+        session.frameBuffer.buffer,
+        session.frameBuffer.byteOffset,
+        session.frameBytes,
+      );
       session.child?.stdout?.pause();
       try {
         this.emitFrame({
@@ -357,6 +399,7 @@ export class NativeFrameDecoderManager {
           width: session.width,
           height: session.height,
           rgba,
+          sharedBuffer: session.sharedFrameBuffer ?? undefined,
         });
       } catch {
         this.stop(session.key);
@@ -375,6 +418,11 @@ export class NativeFrameDecoderManager {
     if (session.stopped || this.sessions.get(session.key) !== session) return;
     session.child = null;
     if (session.segmentFrameCount === 0) {
+      if (!session.softwareFallbackUsed && session.hardwareDecodeArgs.length > 0) {
+        session.softwareFallbackUsed = true;
+        this.startSegment(session, session.nextFrameTime);
+        return;
+      }
       this.stop(session.key);
       return;
     }

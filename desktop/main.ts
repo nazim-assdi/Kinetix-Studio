@@ -160,6 +160,22 @@ let blockedExternalRendererRequests = 0;
  * by the local Node server only when an AI feature is explicitly requested.
  */
 function installOfflineCoreNetworkGuard(): void {
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: ['http://127.0.0.1/*'] },
+    (details, callback) => {
+      let isLocalEditor = false;
+      try { isLocalEditor = new URL(details.url).hostname === '127.0.0.1'; } catch { /* Ignore malformed URLs. */ }
+      if (!isLocalEditor) {
+        callback({ responseHeaders: details.responseHeaders });
+        return;
+      }
+      callback({ responseHeaders: {
+        ...details.responseHeaders,
+        'Cross-Origin-Opener-Policy': ['same-origin'],
+        'Cross-Origin-Embedder-Policy': ['require-corp'],
+      } });
+    },
+  );
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (details, callback) => {
@@ -220,7 +236,25 @@ const nativeFrameDecoderManager = new NativeFrameDecoderManager(
   (frame) => {
     const window = mainWindow;
     if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
-    window.webContents.send('kinetix:native-video:frame', frame);
+    if (frame.sharedBuffer) {
+      try {
+        window.webContents.send('kinetix:native-video:frame', { ...frame, rgba: undefined });
+        return;
+      } catch (error) {
+        console.warn('Shared native frame transport unavailable; using copied IPC payload:', error);
+      }
+    }
+    const rgba = new Uint8Array(frame.rgba.byteLength);
+    rgba.set(frame.rgba);
+    window.webContents.send('kinetix:native-video:frame', { ...frame, rgba, sharedBuffer: undefined });
+  },
+  async () => {
+    try {
+      const capabilities = await getFfmpegRuntimeCapabilities();
+      return buildHardwareDecodeInputArgs(capabilities.hardwareAccelerationMethods, process.platform);
+    } catch {
+      return [];
+    }
   },
 );
 

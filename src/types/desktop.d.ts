@@ -53,13 +53,13 @@ declare global {
       getFilePath: (file: File) => string;
       syncNativeVideoDecoder: (request: {
         key: string; sourcePath: string; sourceTime: number; fps: number;
-        playbackRate: number; direction: 1 | -1; playing: boolean;
+        playbackRate: number; direction: 1 | -1; playing: boolean; maxWidth: number; maxHeight: number;
       }) => void;
       ackNativeVideoFrame: (key: string, sessionId: string, sequence: number) => void;
       stopNativeVideoDecoder: (key: string) => void;
       onNativeVideoFrame: (callback: (frame: {
         key: string; sessionId: string; sequence: number; pts: number;
-        width: number; height: number; rgba: Uint8Array;
+        width: number; height: number; rgba?: Uint8Array; sharedBuffer?: SharedArrayBuffer;
       }) => void) => () => void;
       installTemporalRoto: () => Promise<{ installed: true; output: string }>;
       beginTemporalRoto: (request: { width: number; height: number; rgba: Uint8Array; alpha: Uint8Array }) =>

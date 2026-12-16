@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 type ProxyProgressUpdate = { assetId: string; progress: number };
 type NativeVideoFramePayload = {
   key: string; sessionId: string; sequence: number; pts: number;
-  width: number; height: number; rgba: Uint8Array;
+  width: number; height: number; rgba?: Uint8Array; sharedBuffer?: SharedArrayBuffer;
 };
 
 type RenderStream = 'video' | 'audio';
@@ -55,8 +55,11 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   getFilePath: (file: File): string => webUtils.getPathForFile(file),
   syncNativeVideoDecoder: (request: {
     key: string; sourcePath: string; sourceTime: number; fps: number;
-    playbackRate: number; direction: 1 | -1; playing: boolean;
-  }): void => ipcRenderer.send('kinetix:native-video:sync', request),
+    playbackRate: number; direction: 1 | -1; playing: boolean; maxWidth: number; maxHeight: number;
+  }): void => ipcRenderer.send('kinetix:native-video:sync', {
+    ...request,
+    sharedMemoryAvailable: typeof SharedArrayBuffer !== 'undefined' && crossOriginIsolated,
+  }),
   ackNativeVideoFrame: (key: string, sessionId: string, sequence: number): void => {
     ipcRenderer.send('kinetix:native-video:ack', { key, sessionId, sequence });
   },

@@ -14,6 +14,8 @@ const baseRequest = normalizeNativeDecoderRequest({
   playbackRate: 1,
   direction: 1,
   playing: true,
+  maxWidth: 1280,
+  maxHeight: 720,
 })!;
 
 test('native decoder reads dimensions from the last RGBA raw-video stream', () => {
@@ -46,6 +48,7 @@ test('forward playback uses bounded output scale and rate-matched decoding', () 
   const filter = args[args.indexOf('-vf') + 1];
   assert.match(filter, /fps=fps=30/);
   assert.match(filter, /min\(1280,iw\)/);
+  assert.match(filter, /min\(720,ih\)/);
   assert.match(filter, /format=rgba/);
   assert.ok(args.includes('pipe:1'));
 });
@@ -60,9 +63,25 @@ test('reverse playback decodes a bounded source interval and reverses frame orde
   assert.ok(!args.includes('-readrate'));
 });
 
+test('native decoder honours preview-scaled output bounds', () => {
+  const request = normalizeNativeDecoderRequest({ ...baseRequest, maxWidth: 640, maxHeight: 360 })!;
+  const args = buildNativeDecoderArgs(request);
+  const filter = args[args.indexOf('-vf') + 1];
+  assert.match(filter, /min\(640,iw\)/);
+  assert.match(filter, /min\(360,ih\)/);
+});
+
+test('native decoder places hardware acceleration input flags before the source', () => {
+  const args = buildNativeDecoderArgs(baseRequest, undefined, ['-hwaccel', 'd3d11va']);
+  assert.ok(args.indexOf('-hwaccel') < args.indexOf('-i'));
+  assert.ok(args.includes('d3d11va'));
+});
+
 test('native decoder validates source paths, source time, frame rate and direction', () => {
   assert.equal(normalizeNativeDecoderRequest({ ...baseRequest, sourcePath: 'relative.mp4' }), null);
   assert.equal(normalizeNativeDecoderRequest({ ...baseRequest, sourceTime: -1 }), null);
   assert.equal(normalizeNativeDecoderRequest({ ...baseRequest, fps: 0 }), null);
   assert.equal(normalizeNativeDecoderRequest({ ...baseRequest, direction: 0 as 1 }), null);
+  assert.equal(normalizeNativeDecoderRequest({ ...baseRequest, maxWidth: 1281 }), null);
+  assert.equal(normalizeNativeDecoderRequest({ ...baseRequest, maxHeight: 0 }), null);
 });
