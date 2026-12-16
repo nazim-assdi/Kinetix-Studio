@@ -705,7 +705,16 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         }
         const context = canvas.getContext('2d');
         if (!context) return;
-        context.putImageData(new ImageData(pixels, frame.width, frame.height), 0, 0);
+        let imageData: ImageData;
+        try {
+          imageData = new ImageData(pixels as unknown as ImageDataArray, frame.width, frame.height);
+        } catch {
+          // Older Chromium builds may reject SharedArrayBuffer-backed ImageData.
+          const copiedPixels = new Uint8ClampedArray(expectedBytes);
+          copiedPixels.set(pixels);
+          imageData = new ImageData(copiedPixels, frame.width, frame.height);
+        }
+        context.putImageData(imageData, 0, 0);
         if (!mediaCache.nativeVideoFrames.has(frame.key) && mediaCache.nativeVideoFrames.size >= 3) {
           const oldestKey = mediaCache.nativeVideoFrames.keys().next().value;
           if (oldestKey) mediaCache.nativeVideoFrames.delete(oldestKey);
