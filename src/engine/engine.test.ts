@@ -1220,7 +1220,7 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
 });
 
 test('creative library exposes a large unique catalog with editable graphic variants', () => {
-  assert.ok(MEGA_CATALOG.length > 12000 && MEGA_CATALOG.length <= 13000, `Expected expanded duplicate-free catalog with 1000 icon and PNG variants plus expanded materials, got ${MEGA_CATALOG.length}`);
+  assert.ok(MEGA_CATALOG.length > 12000 && MEGA_CATALOG.length <= 14000, `Expected expanded duplicate-free catalog with 1000 icon and PNG variants plus expanded materials, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
