@@ -6,8 +6,8 @@ import { MEGA_CATALOG } from '../data/megaCatalog';
 import { createKinetixPresetPack, parseKinetixPresetPack, readInstalledKinetixPresetPacks, type InstalledKinetixPresetPack } from '../engine/presetPacks';
 
 type NMotionTab = 'Animation' | 'Transition' | 'Effects' | 'Titles' | '3D' | 'Favorites' | 'Installed' | 'All';
-type Easing = NonNullable<MotionPresetItem['motionVariant']>['easing'];
-type Direction = NonNullable<MotionPresetItem['motionVariant']>['direction'];
+type Easing = Exclude<NonNullable<MotionPresetItem['motionVariant']>['easing'], undefined>;
+type Direction = Exclude<NonNullable<MotionPresetItem['motionVariant']>['direction'], undefined>;
 
 interface NMotionPanelProps {
   selectedClip: TimelineClip | null;
@@ -91,7 +91,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
     });
     if (sortMode === 'name') items.sort((a, b) => a.name.localeCompare(b.name));
     if (sortMode === 'recent') {
-      const rank = new Map(recentIds.map((id, index) => [id, index]));
+      const rank = new Map<string, number>(recentIds.map((id, index) => [id, index] as const));
       items.sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name));
     }
     return items;
@@ -165,6 +165,8 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
             const archive = await JSZip.loadAsync(file);
             const manifestFile = archive.file('manifest.json') ?? archive.file('preset-pack.json');
             if (!manifestFile) throw new Error('Missing manifest.json.');
+            const uncompressedSize = (manifestFile as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+            if (uncompressedSize > 8 * 1024 * 1024) throw new Error('Manifest is too large.');
             manifestText = await manifestFile.async('string');
           } else manifestText = await file.text();
           const parsed = parseKinetixPresetPack(manifestText);
