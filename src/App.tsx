@@ -4250,7 +4250,20 @@ export default function App() {
     const currentClips = clipsRef.current;
     const currentTracks = tracksRef.current;
     const targetIds = Array.from(new Set(clipIds)).filter((id) => currentClips.some((clip) => clip.id === id));
-    if (targetIds.length === 0) return;
+    if (targetIds.length === 0) {
+      const canInsertAtPlayhead = Boolean(
+        item.assetTemplate || item.assetTemplates?.length ||
+        item.iconPresetId || item.pngAssetPresetId || item.texturePresetId ||
+        item.category === '3D Rig' ||
+        ['lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(item.id)
+      );
+      if (canInsertAtPlayhead) handleApplyCatalogPreset(item, null);
+      else {
+        setSaveBadgeText('Select a timeline layer before applying this preset');
+        window.setTimeout(() => setSaveBadgeText(null), 1800);
+      }
+      return;
+    }
 
     // Complete multi-layer packs are intentionally inserted once rather than duplicated per selected target.
     if (item.assetTemplate || item.assetTemplates?.length) {
