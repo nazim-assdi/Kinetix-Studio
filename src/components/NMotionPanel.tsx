@@ -102,7 +102,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   const targetCount = selectedClipIds.length || (selectedClip ? 1 : 0);
   const settings = { direction, easing, duration, intensity };
   const canApplyPreset = (item: MotionPresetItem) => Boolean(
-    item.assetTemplate || item.assetTemplates?.length || item.iconPresetId || item.pngAssetPresetId || item.texturePresetId || item.category === '3D Rig' || applicableLayerCount > 0
+    item.assetTemplate || item.assetTemplates?.length || item.iconPresetId || item.pngAssetPresetId || item.texturePresetId || item.category === '3D Rig' || ['camera_3d_push', 'three_point_light', 'lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(item.id) || applicableLayerCount > 0
   );
   const configured = (item: MotionPresetItem) => configurePreset(item, settings);
 
