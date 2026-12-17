@@ -1,5 +1,7 @@
 # Kinetix Extensions
 
+Kinetix also includes the native **N Motion** motion-library panel. Open it from **Extensions → N Motion**; it connects directly to the editor's preset, keyframe and timeline systems. See [N Motion documentation](../N_MOTION.md).
+
 Kinetix supports installable HTML panel extensions packaged as **.kxp** files (ZIP containers). A .kxp contains a manifest.json, one HTML panel entrypoint, and optional local JavaScript, CSS, image and font assets. Zip the contents of the extension folder so manifest.json is at the archive root.
 
 ## Minimal manifest
