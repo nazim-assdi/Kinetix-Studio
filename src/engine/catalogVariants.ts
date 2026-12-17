@@ -1,9 +1,39 @@
 import { AnimatableProperty, ColorWheelGrade, MotionPresetItem, TimelineClip } from '../types/editor';
 import { evaluateAnimatableValue } from './keyframes';
 
+export interface CatalogCompositionSize {
+  width: number;
+  height: number;
+}
+
+/** Responsive travel distance keeps preset entrances consistent on landscape, square and portrait sequences. */
+export function getCatalogMotionTravelDistance(
+  variant: MotionPresetItem['motionVariant'],
+  compositionSize?: CatalogCompositionSize
+): number {
+  const width = Number.isFinite(compositionSize?.width) && (compositionSize?.width ?? 0) > 0
+    ? Math.max(1, compositionSize!.width) : 1920;
+  const height = Number.isFinite(compositionSize?.height) && (compositionSize?.height ?? 0) > 0
+    ? Math.max(1, compositionSize!.height) : 1080;
+  const vectors = {
+    left: { x: -1, y: 0 }, right: { x: 1, y: 0 },
+    up: { x: 0, y: -1 }, down: { x: 0, y: 1 },
+    'top-left': { x: -0.707, y: -0.707 },
+    'top-right': { x: 0.707, y: -0.707 },
+    'bottom-left': { x: -0.707, y: 0.707 },
+    'bottom-right': { x: 0.707, y: 0.707 },
+    center: { x: 0, y: 0 },
+  } as const;
+  const vector = vectors[variant?.direction ?? 'center'];
+  const rawDistance = Math.hypot(vector.x * width * 0.22, vector.y * height * 0.22);
+  const intensity = Math.max(0.1, Math.min(3, variant?.intensity ?? 1));
+  return rawDistance === 0 ? 0 : Math.min(Math.max(width, height) * 0.4, Math.max(80, rawDistance)) * intensity;
+}
+
 export function applyCatalogMotionVariant(
   clip: TimelineClip,
-  variant: MotionPresetItem['motionVariant']
+  variant: MotionPresetItem['motionVariant'],
+  compositionSize?: CatalogCompositionSize
 ): TimelineClip {
   if (!variant) return clip;
   const duration = Math.max(0.01, Math.min(clip.duration, variant.duration ?? 0.8));
@@ -44,8 +74,7 @@ export function applyCatalogMotionVariant(
     });
   });
 
-  // Direction is real transform data, not merely a catalogue label.
-  const distance = 260 * intensity;
+  const distance = getCatalogMotionTravelDistance(variant, compositionSize);
   keyframes.x = [
     { id: `${suffix}_x_in`, time: 0, value: clip.transform.x + vector.x * distance, easing: easing, ...(easing === 'bezier' ? { bezier } : {}) },
     { id: `${suffix}_x_out`, time: duration, value: clip.transform.x, easing: 'linear' },

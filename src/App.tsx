@@ -4232,7 +4232,7 @@ export default function App() {
     }
 
     if (item.category === 'Animation' && targetClipId) {
-      const baseId = item.basePresetId || item.id;
+      const baseId = item.basePresetId || (item.motionVariant ? 'smooth_slide_in' : item.id);
       updateClipById(
         targetClipId,
         (clip) => applyCatalogMotionVariant(applyMotionPresetToClip(clip, baseId), item.motionVariant),
@@ -4289,7 +4289,7 @@ export default function App() {
     }
 
     if (item.category === 'Animation') {
-      const baseId = item.basePresetId || item.id;
+      const baseId = item.basePresetId || (item.motionVariant ? 'smooth_slide_in' : item.id);
       commitHistory(currentTracks, currentClips.map((clip) => targetIds.includes(clip.id) && !clip.locked && !currentTracks.find((track) => track.id === clip.trackId)?.locked
         ? applyCatalogMotionVariant(applyMotionPresetToClip(clip, baseId), item.motionVariant)
         : clip));

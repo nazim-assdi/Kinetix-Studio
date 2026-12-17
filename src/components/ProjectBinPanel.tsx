@@ -38,6 +38,8 @@ import {
   Check,
   X,
   Globe2,
+  Download,
+  FileUp,
 } from 'lucide-react';
 import {
   ColorWheelGrade,
@@ -77,6 +79,7 @@ import { OnlineAssetLibrary } from './OnlineAssetLibrary';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { LEATHER_TEXTURE_COUNT, LEATHER_TEXTURE_PRESET_IDS, PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
 import { GRAPHIC_ICON_CATALOG, GRADIENT_ARTWORK_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
+import { createKinetixPresetPack, parseKinetixPresetPack, readInstalledKinetixPresetPacks, type InstalledKinetixPresetPack } from '../engine/presetPacks';
 
 export type { LeftDockTab } from '../types/editor';
 
@@ -299,6 +302,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'All' | PresetCategory>('All');
   const [packLimit, setPackLimit] = useState(60);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [customPresetPacks, setCustomPresetPacks] = useState<InstalledKinetixPresetPack[]>(() => {
+    try { return readInstalledKinetixPresetPacks(window.localStorage.getItem('kinetix_custom_preset_packs_v1')); }
+    catch { return []; }
+  });
+  const [presetPackMessage, setPresetPackMessage] = useState('');
   const [expandedEffectId, setExpandedEffectId] = useState<string | null>(null);
   const [nativeOpenFxScanning, setNativeOpenFxScanning] = useState(false);
   const [nativeOpenFxFolder, setNativeOpenFxFolder] = useState('');
@@ -309,6 +317,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [nativeOpenFxError, setNativeOpenFxError] = useState('');
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [transitionDurationOverrides, setTransitionDurationOverrides] = useState<Record<string, string>>({});
+  const [motionVariantOverrides, setMotionVariantOverrides] = useState<Record<string, Partial<NonNullable<MotionPresetItem['motionVariant']>>>>({});
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
   const libraryExportBatchLimit = graphicExportSize === 4096 ? 8 : 20;
   const [selectedLibraryAssetIds, setSelectedLibraryAssetIds] = useState<string[]>([]);
@@ -361,6 +370,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   ]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const presetPackInputRef = useRef<HTMLInputElement>(null);
   const [projectBinDropActive, setProjectBinDropActive] = useState(false);
   const [projectBinDropMessage, setProjectBinDropMessage] = useState('');
   const [systemFonts, setSystemFonts] = useState<string[]>([
@@ -380,6 +390,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       // Collections remain available for this session if browser storage is unavailable.
     }
   }, [assetCollections]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_custom_preset_packs_v1', JSON.stringify(customPresetPacks)); }
+    catch { setPresetPackMessage('Preset storage is full. Export a pack and remove unused packs to free space.'); }
+  }, [customPresetPacks]);
 
   useEffect(() => {
     let cancelled = false;
@@ -545,6 +560,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     onAssetSelectionChange(nextIds);
   };
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
+  const enabledCustomPresetItems = customPresetPacks.filter((pack) => pack.enabled).flatMap((pack) => pack.presets);
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
   const filteredEffects = (() => {
     const items = EFFECT_LIBRARY.filter((effect) =>
@@ -568,7 +584,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     .map((category) => ({ category, items: filteredEffects.filter((effect) => effect.category === category) }))
     .filter((group) => group.items.length > 0);
   const filteredEffectPresets = (() => {
-    const items = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
+    const source = [...SHADER_EFFECT_PRESET_ITEMS, ...enabledCustomPresetItems.filter((item) => item.category === 'Effects' && Boolean(item.effectType))];
+    const items = source.filter((item) =>
       (!favoritesOnly || favoriteIds.includes(item.id)) &&
       (!q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q))
     );
@@ -729,14 +746,118 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     else if (preset.sfxPreset) onAddSfxToTimeline(preset.sfxPreset);
   };
 
+  const downloadPresetPack = async (packDocument: ReturnType<typeof createKinetixPresetPack>) => {
+    const archive = new JSZip();
+    archive.file('manifest.json', JSON.stringify(packDocument, null, 2));
+    archive.file('README.txt', 'Kinetix Studio preset pack\\n\\nImport from the Presets tab. Only native JSON preset data is loaded; no scripts or executable plug-ins are included.');
+    const blob = await archive.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = packDocument.pack.id + '.kxtpack';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  };
+
+  const handleImportPresetPacks = async (files?: FileList | File[]) => {
+    const selectedFiles = Array.from(files ?? []);
+    if (selectedFiles.length === 0) return;
+    if (selectedFiles.length > 20) {
+      setPresetPackMessage('Select no more than 20 preset packs at a time.');
+      if (presetPackInputRef.current) presetPackInputRef.current.value = '';
+      return;
+    }
+    setPresetPackMessage('');
+    try {
+      if (selectedFiles.reduce((sum, file) => sum + file.size, 0) > 24 * 1024 * 1024) {
+        throw new Error('Select no more than 24 MB of preset packs at a time.');
+      }
+      const imported: InstalledKinetixPresetPack[] = [];
+      const failures: string[] = [];
+      for (const file of selectedFiles) {
+        try {
+          if (file.size > 8 * 1024 * 1024) throw new Error('File exceeds 8 MB.');
+          let manifestText = '';
+          if (/\.(kxtpack|zip)$/i.test(file.name)) {
+            const archive = await JSZip.loadAsync(file);
+            const manifestFile = archive.file('manifest.json') ?? archive.file('preset-pack.json');
+            if (!manifestFile) throw new Error('Missing manifest.json.');
+            const size = (manifestFile as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+            if (size > 8 * 1024 * 1024) throw new Error('Manifest is too large.');
+            manifestText = await manifestFile.async('string');
+          } else {
+            manifestText = await file.text();
+          }
+          const parsed = parseKinetixPresetPack(manifestText);
+          imported.push({ ...parsed.pack, presets: parsed.presets, enabled: true });
+        } catch (error) {
+          failures.push(file.name + ': ' + (error instanceof Error ? error.message : 'invalid pack'));
+        }
+      }
+      if (imported.length) {
+        setCustomPresetPacks((current) => [
+          ...imported.reverse(),
+          ...current.filter((existing) => !imported.some((pack) => pack.id === existing.id)),
+        ].slice(0, 100));
+        setFavoritesOnly(false);
+        setCategoryFilter('All');
+        setPackLimit(60);
+      }
+      const totalPresets = imported.reduce((sum, pack) => sum + pack.presets.length, 0);
+      setPresetPackMessage(
+        imported.length
+          ? 'Installed ' + imported.length + ' pack(s) · ' + totalPresets + ' presets.' + (failures.length ? ' ' + failures.length + ' file(s) skipped.' : '')
+          : 'No packs installed. ' + failures.join(' · ')
+      );
+    } catch (error) {
+      setPresetPackMessage(error instanceof Error ? error.message : 'Could not read the selected preset pack files.');
+    } finally {
+      if (presetPackInputRef.current) presetPackInputRef.current.value = '';
+    }
+  };
+
+  const exportVisiblePresetPack = async () => {
+    const name = window.prompt('Name this Kinetix preset pack', 'My Motion Pack');
+    if (!name?.trim()) return;
+    try {
+      const packDocument = createKinetixPresetPack(name.trim(), filteredPacks.slice(0, 500));
+      await downloadPresetPack(packDocument);
+      setPresetPackMessage('Exported ' + packDocument.pack.name + ' · ' + packDocument.presets.length + ' presets.');
+    } catch (error) {
+      setPresetPackMessage(error instanceof Error ? error.message : 'Could not export visible presets.');
+    }
+  };
+
+  const exportInstalledPresetPack = async (pack: InstalledKinetixPresetPack) => {
+    try {
+      const packDocument = createKinetixPresetPack(pack.name, pack.presets, pack.description, pack.author);
+      await downloadPresetPack(packDocument);
+      setPresetPackMessage('Exported ' + pack.name + '.');
+    } catch (error) {
+      setPresetPackMessage(error instanceof Error ? error.message : 'Could not export this preset pack.');
+    }
+  };
+
   const filteredPacks = useMemo(() => {
+    const customItems = enabledCustomPresetItems;
+    const customAssets = customItems.filter(isCatalogAsset);
+    const customTransitions = customItems.filter((item) => item.category === 'Transition');
+    const customEffects = customItems.filter((item) => item.category === 'Effects' && Boolean(item.effectType));
+    const customSounds = customItems.filter((item) => Boolean(item.sfxPreset));
+    const customPresets = customItems.filter((item) => item.category !== 'Effects' && item.category !== 'Transition' && !isCatalogAsset(item));
     const source = activeTab === 'sfx'
-      ? [...SFX_LIBRARY, ...recordedSfxPresets]
+      ? [...SFX_LIBRARY, ...recordedSfxPresets, ...customSounds]
       : activeTab === 'transitions'
-        ? TRANSITION_LIBRARY_ITEMS
+        ? [...TRANSITION_LIBRARY_ITEMS, ...customTransitions]
         : activeTab === 'assets'
-          ? ASSET_LIBRARY_ITEMS
-          : PRESET_LIBRARY_ITEMS;
+          ? [...ASSET_LIBRARY_ITEMS, ...customAssets]
+          : activeTab === 'effects'
+            ? customEffects
+            : activeTab === 'packs'
+              ? [...PRESET_LIBRARY_ITEMS, ...customPresets]
+              : PRESET_LIBRARY_ITEMS;
     const filtered = source.filter(
       (p) =>
         (activeTab !== 'sfx' || Boolean(p.sfxPreset || p.audioAssetUrl)) &&
@@ -768,7 +889,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       );
     }
     return filtered;
-  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections, assetSubcategoryFilter, assetFamilyFilter]);
+  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections, assetSubcategoryFilter, assetFamilyFilter, enabledCustomPresetItems]);
   const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
     EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
   ))).map((category) => ({
@@ -796,11 +917,25 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     return Array.from(grouped, ([category, items]) => ({ category, items }));
   })();
   const getCatalogDragItem = (item: MotionPresetItem): MotionPresetItem => {
-    if (item.category !== 'Transition') return item;
+    const overrides = motionVariantOverrides[item.id] ?? {};
     const rawDuration = transitionDurationOverrides[item.id];
     const entered = rawDuration?.trim() ? Number(rawDuration) : Number.NaN;
-    const duration = Number.isFinite(entered) ? entered : item.motionVariant?.duration ?? 0.75;
-    return { ...item, motionVariant: { ...(item.motionVariant ?? {}), duration: Math.max(0.05, Math.min(3.5, duration)) } };
+    if (item.category !== 'Transition' && Object.keys(overrides).length === 0) return item;
+    const duration = Number.isFinite(entered) ? Math.max(0.05, Math.min(3.5, entered)) : undefined;
+    return {
+      ...item,
+      motionVariant: {
+        ...(item.motionVariant ?? {}),
+        ...overrides,
+        ...(item.category === 'Transition' ? { duration: duration ?? item.motionVariant?.duration ?? 0.75 } : {}),
+      },
+    };
+  };
+
+  const updatePresetMotionVariant = (item: MotionPresetItem, patch: Partial<NonNullable<MotionPresetItem['motionVariant']>>) => {
+    const nextVariant = { ...(getCatalogDragItem(item).motionVariant ?? {}), ...patch };
+    setMotionVariantOverrides((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? {}), ...patch } }));
+    onPreviewCatalogPreset({ ...item, motionVariant: nextVariant });
   };
   const startCatalogPresetDrag = (event: React.DragEvent<HTMLElement>, item: MotionPresetItem) => {
     const payload = getCatalogDragItem(item);
@@ -1054,6 +1189,38 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         if (selectedClip) onApplyEffectStack(selectedClip.id, effects, mode);
                       }}
                     />
+                  </div>
+                </details>
+              )}
+              {activeTab === 'packs' && (
+                <details className="group overflow-hidden rounded-xl border border-[#315078] bg-gradient-to-b from-[#17263A] to-[#111A27]">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#2C4260] bg-[#1B2E46] px-2.5 py-2 text-[10px] font-semibold text-[#D4E6FC]">
+                    <span className="flex items-center gap-1.5"><Package className="h-3.5 w-3.5 text-[#93C5FD]" /> Preset Pack Manager <span className="text-[9px] font-normal text-[#93AFCB]">{customPresetPacks.length} installed</span></span>
+                    <ChevronDown className="h-3.5 w-3.5 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="space-y-2 p-2">
+                    <input ref={presetPackInputRef} type="file" accept=".kxtpack,.zip,.json,application/json,application/zip" className="hidden" multiple onChange={(event) => void handleImportPresetPacks(event.target.files ?? undefined)} />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button type="button" onClick={() => presetPackInputRef.current?.click()} className="flex items-center justify-center gap-1.5 rounded-lg border border-[#385B82] bg-[#213B59] px-2 py-2 text-[9px] font-semibold text-[#D9EAFE] hover:bg-[#2A4B70]"><FileUp className="h-3.5 w-3.5" /> Import .kxtpack</button>
+                      <button type="button" disabled={filteredPacks.length === 0} onClick={() => void exportVisiblePresetPack()} className="flex items-center justify-center gap-1.5 rounded-lg border border-[#31584E] bg-[#1B3B34] px-2 py-2 text-[9px] font-semibold text-[#C9F3E4] hover:bg-[#245245] disabled:opacity-40"><Download className="h-3.5 w-3.5" /> Export Results</button>
+                    </div>
+                    <div className="flex items-center justify-between text-[9px] text-[#91A7C1]"><span>Kinetix library</span><span>{PRESET_LIBRARY_ITEMS.length.toLocaleString()} built-in presets</span></div>
+                    {customPresetPacks.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-[#344B65] bg-[#111B29] px-2.5 py-3 text-center text-[9px] leading-4 text-[#90A2B8]">Import a Kinetix .kxtpack to install your own motion, transition, effect and graphic collections.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {customPresetPacks.map((pack) => (
+                          <div key={pack.id} className="flex items-center gap-2 rounded-lg border border-[#2D4058] bg-[#111B29] p-2">
+                            <input type="checkbox" checked={pack.enabled} aria-label={'Enable ' + pack.name} onChange={(event) => setCustomPresetPacks((current) => current.map((item) => item.id === pack.id ? { ...item, enabled: event.target.checked } : item))} className="h-3.5 w-3.5 shrink-0 accent-[#60A5FA]" />
+                            <span className="min-w-0 flex-1"><span className="block truncate text-[9px] font-semibold text-[#DFEAF8]">{pack.name}</span><span className="block text-[8px] text-[#8399B5]">{pack.presets.length} presets · {pack.author}</span></span>
+                            <button type="button" title="Export pack" aria-label={'Export ' + pack.name} onClick={() => void exportInstalledPresetPack(pack)} className="rounded p-1.5 text-[#9FC6EE] hover:bg-[#203750] hover:text-white"><Download className="h-3 w-3" /></button>
+                            <button type="button" title="Uninstall pack" aria-label={'Uninstall ' + pack.name} onClick={() => setCustomPresetPacks((current) => current.filter((item) => item.id !== pack.id))} className="rounded p-1.5 text-[#B88E96] hover:bg-[#3A232B] hover:text-[#FCA5A5]"><Trash2 className="h-3 w-3" /></button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {presetPackMessage && <p role="status" className="rounded bg-[#101B29] px-2 py-1.5 text-[9px] leading-4 text-[#A9C8E8]">{presetPackMessage}</p>}
+                    <p className="text-[8px] leading-3.5 text-[#71869F]">Kinetix-native JSON only · no external scripts or executable plug-ins are run.</p>
                   </div>
                 </details>
               )}
@@ -1772,6 +1939,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 {group.items.map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
               const isAsset = isCatalogAsset(preset);
+              const editableMotionVariant = { ...(preset.motionVariant ?? {}), ...(motionVariantOverrides[preset.id] ?? {}) };
               const needsSelectedClip =
                 activeTab !== 'sfx' && !isAsset &&
                 preset.category !== '3D Rig' &&
@@ -1871,6 +2039,37 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                             </>
                           )}
                         </div>
+                        {activeTab === 'packs' && preset.category === 'Animation' && preset.motionVariant && (
+                          <div className="mt-2 grid grid-cols-2 gap-1.5 rounded border border-[#30445D] bg-[#111A26] p-2">
+                            <label className="space-y-1 text-[9px] text-[#AFC3DD]">
+                              <span className="block">Duration · seconds</span>
+                              <input type="number" min="0.05" max="600" step="0.05" value={editableMotionVariant.duration ?? 0.8}
+                                onChange={(event) => { const value = Number(event.target.value); if (Number.isFinite(value)) updatePresetMotionVariant(preset, { duration: Math.max(0.05, Math.min(600, value)) }); }}
+                                className="w-full rounded border border-[#3A4C62] bg-[#182333] px-2 py-1 text-right text-[10px] text-white" />
+                            </label>
+                            <label className="space-y-1 text-[9px] text-[#AFC3DD]">
+                              <span className="block">Strength · ×</span>
+                              <input type="number" min="0.1" max="3" step="0.05" value={editableMotionVariant.intensity ?? 1}
+                                onChange={(event) => { const value = Number(event.target.value); if (Number.isFinite(value)) updatePresetMotionVariant(preset, { intensity: Math.max(0.1, Math.min(3, value)) }); }}
+                                className="w-full rounded border border-[#3A4C62] bg-[#182333] px-2 py-1 text-right text-[10px] text-white" />
+                            </label>
+                            <label className="space-y-1 text-[9px] text-[#AFC3DD]">
+                              <span className="block">Direction</span>
+                              <select value={editableMotionVariant.direction ?? 'left'} onChange={(event) => updatePresetMotionVariant(preset, { direction: event.target.value as NonNullable<MotionPresetItem['motionVariant']>['direction'] })}
+                                className="w-full rounded border border-[#3A4C62] bg-[#182333] px-1.5 py-1 text-[9px] text-white">
+                                <option value="left">From left</option><option value="right">From right</option><option value="up">From top</option><option value="down">From bottom</option>
+                                <option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option>
+                              </select>
+                            </label>
+                            <label className="space-y-1 text-[9px] text-[#AFC3DD]">
+                              <span className="block">Easing</span>
+                              <select value={editableMotionVariant.easing ?? 'ease-out'} onChange={(event) => updatePresetMotionVariant(preset, { easing: event.target.value as NonNullable<MotionPresetItem['motionVariant']>['easing'] })}
+                                className="w-full rounded border border-[#3A4C62] bg-[#182333] px-1.5 py-1 text-[9px] text-white">
+                                <option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In Out</option><option value="elastic">Elastic</option><option value="overshoot">Overshoot</option><option value="bezier">Bezier</option>
+                              </select>
+                            </label>
+                          </div>
+                        )}
                         {activeTab === 'transitions' && (
                           <label className="mt-2 flex items-center justify-between gap-2 text-[10px] text-[#C7D7EA]">
                             <span>Duration</span>
