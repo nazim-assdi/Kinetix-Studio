@@ -17,7 +17,11 @@ export interface KinetixPresetPackDocument {
   presets: MotionPresetItem[];
 }
 
-export interface InstalledKinetixPresetPack extends KinetixPresetPackDocument['pack'] {
+export interface InstalledKinetixPresetPack {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
   enabled: boolean;
   presets: MotionPresetItem[];
 }
