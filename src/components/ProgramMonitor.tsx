@@ -896,11 +896,18 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   );
 
   const previewPlayheadTime = React.useMemo(() => {
-    if (!previewPreset || previewPreset.category !== 'Transition' || isPlaying || !selectedClipId) return playheadTime;
-    const anchor = clips.find((clip) => clip.id === selectedClipId);
-    if (!anchor) return playheadTime;
-    const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
-    return pair?.incoming.start ?? playheadTime;
+    if (!previewPreset || isPlaying) return playheadTime;
+    const anchor = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) : undefined;
+    if (previewPreset.category === 'Transition') {
+      if (!anchor) return playheadTime;
+      const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
+      return pair?.incoming.start ?? playheadTime;
+    }
+    const hasStandalonePreview = Boolean(
+      previewPreset.assetTemplate || previewPreset.assetTemplates?.length ||
+      ['camera_3d_push', 'three_point_light', 'lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(previewPreset.id)
+    );
+    return hasStandalonePreview ? (anchor?.start ?? playheadTime) : playheadTime;
   }, [clips, selectedClipId, previewPreset, composition.fps, isPlaying, playheadTime]);
 
   type CanvasDrag =
