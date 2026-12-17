@@ -76,6 +76,70 @@ export function createCatalogPreviewClips(
     });
   }
 
+  if (item.id === 'lower_third_pack') {
+    return [makeClip(
+      'text',
+      'N Motion Preview · Broadcast Lower-Third',
+      0,
+      4,
+      { x: -260, y: 210, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      {
+        textProps: {
+          text: 'CREATIVE DIRECTOR · REEL',
+          fontSize: 28,
+          color: '#F8FAFC',
+          fontWeight: 600,
+          letterSpacing: 6,
+          align: 'left',
+          backgroundColor: 'rgba(30, 58, 138, 0.85)',
+        },
+      },
+    )];
+  }
+
+  if (item.id === 'cyber_neon_title') {
+    return [makeClip(
+      'text',
+      'N Motion Preview · Cyber Neon Title',
+      0,
+      4,
+      { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      {
+        textProps: {
+          text: 'KINETIX',
+          fontSize: 92,
+          color: '#67E8F9',
+          fontWeight: 800,
+          letterSpacing: 12,
+          align: 'center',
+        },
+      },
+    )];
+  }
+
+  if (item.id === 'hud_callout_pack') {
+    return [makeClip(
+      'shape',
+      'N Motion Preview · HUD Telemetry Reticle',
+      0,
+      6,
+      { x: 260, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      {
+        is3D: true,
+        shapeProps: {
+          shapeType: 'ellipse',
+          width: 300,
+          height: 300,
+          fillColor: 'rgba(20, 184, 166, 0.06)',
+          strokeColor: '#14B8A6',
+          strokeWidth: 4,
+          cornerRadius: 0,
+          sides: 8,
+        },
+      },
+    )];
+  }
+
   if (item.id === 'camera_3d_push') {
     return [makeClip(
       'camera',
