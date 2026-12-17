@@ -3713,6 +3713,32 @@ export default function App() {
 
   // Apply Motion Bro / Mr Horse / AEJuice Preset
   const handleApplyMotionPreset = (presetId: string) => {
+    if (presetId === 'cyber_neon_title' && !selectedClipId) {
+      const asset: ProjectAsset = {
+        id: 'asset_cyber_title_' + Date.now(),
+        name: 'Cyber Neon Title',
+        kind: 'text',
+        duration: 4,
+        defaultText: {
+          text: 'KINETIX',
+          fontSize: 92,
+          color: '#67E8F9',
+          fontWeight: 800,
+          letterSpacing: 12,
+          align: 'center',
+        },
+      };
+      const clip = buildClipFromAsset(asset);
+      if (clip) {
+        const animated = applyMotionPresetToClip(clip, presetId);
+        setAssets((current) => [asset, ...current]);
+        commitHistory(tracks, [...clips, animated]);
+        setSelectedClipId(animated.id);
+        setSelectedClipIds([animated.id]);
+      }
+      return;
+    }
+
     if (presetId === 'camera_3d_push') {
       const camAsset: ProjectAsset = {
         id: `asset_cam_${Date.now()}`,
@@ -3805,23 +3831,41 @@ export default function App() {
         ltClip.transform.x = -260;
         ltClip.transform.y = 210;
         const animated = applyMotionPresetToClip(ltClip, 'smooth_slide_in');
+        setAssets((current) => [ltAsset, ...current]);
         commitHistory(tracks, [...clips, animated]);
         setSelectedClipId(animated.id);
+        setSelectedClipIds([animated.id]);
       }
       return;
     }
 
     if (presetId === 'hud_callout_pack') {
-      const hudAsset = assets.find((a) => a.id === 'asset_shape_ring');
-      if (hudAsset) {
-        const hudClip = buildClipFromAsset(hudAsset);
-        if (hudClip) {
-          hudClip.is3D = true;
-          hudClip.effects = [createEffectInstance('glow')];
-          const animated = applyMotionPresetToClip(hudClip, 'elastic_pop_in');
-          commitHistory(tracks, [...clips, animated]);
-          setSelectedClipId(animated.id);
-        }
+      const existing = assets.find((a) => a.id === 'asset_shape_ring');
+      const hudAsset: ProjectAsset = existing ?? {
+        id: 'asset_hud_ring_' + Date.now(),
+        name: 'HUD Telemetry Reticle',
+        kind: 'shape',
+        duration: 6,
+        defaultShape: {
+          shapeType: 'ellipse',
+          width: 300,
+          height: 300,
+          fillColor: 'rgba(20, 184, 166, 0.06)',
+          strokeColor: '#14B8A6',
+          strokeWidth: 4,
+          cornerRadius: 0,
+          sides: 8,
+        },
+      };
+      const hudClip = buildClipFromAsset(hudAsset);
+      if (hudClip) {
+        hudClip.is3D = true;
+        hudClip.effects = [createEffectInstance('glow')];
+        const animated = applyMotionPresetToClip(hudClip, 'elastic_pop_in');
+        if (!existing) setAssets((current) => [hudAsset, ...current]);
+        commitHistory(tracks, [...clips, animated]);
+        setSelectedClipId(animated.id);
+        setSelectedClipIds([animated.id]);
       }
       return;
     }
