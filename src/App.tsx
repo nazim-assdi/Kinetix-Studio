@@ -3744,7 +3744,43 @@ export default function App() {
     }
 
     if (presetId === 'three_point_light') {
-      handleQuickAddLayer('light');
+      const seed = Date.now();
+      const rig = [
+        { name: 'Key Light · Warm', x: -320, y: -180, z: 240, color: '#FFE0B2', intensity: 150 },
+        { name: 'Fill Light · Cool', x: 320, y: -80, z: 140, color: '#9BCBFF', intensity: 78 },
+        { name: 'Rim Light · Cyan', x: 0, y: 280, z: -220, color: '#75E7FF', intensity: 132 },
+      ];
+      const newAssets: ProjectAsset[] = [];
+      const newClips: TimelineClip[] = [];
+      rig.forEach((light, index) => {
+        const asset: ProjectAsset = {
+          id: 'asset_light_rig_' + seed + '_' + index,
+          name: light.name,
+          kind: 'light',
+          duration: 6,
+          defaultLight: {
+            lightType: 'spot',
+            color: light.color,
+            intensity: light.intensity,
+            coneAngle: 70,
+            falloff: 45,
+            castShadows: true,
+          },
+        };
+        const clip = buildClipFromAsset(asset);
+        if (!clip) return;
+        clip.transform = { ...clip.transform, x: light.x, y: light.y, z: light.z };
+        newAssets.push(asset);
+        newClips.push(clip);
+      });
+      if (newClips.length) {
+        setAssets((current) => [...newAssets, ...current]);
+        commitHistory(tracks, [...clips, ...newClips]);
+        setSelectedClipId(newClips[0].id);
+        setSelectedClipIds(newClips.map((clip) => clip.id));
+        setSaveBadgeText('Added complete 3-point lighting rig · Key, Fill and Rim');
+        window.setTimeout(() => setSaveBadgeText(null), 2200);
+      }
       return;
     }
 
