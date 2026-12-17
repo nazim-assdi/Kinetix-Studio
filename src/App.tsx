@@ -6665,6 +6665,11 @@ export default function App() {
         <NMotionPanel
           selectedClip={selectedClip}
           selectedClipIds={selectedClipIds}
+          applicableLayerCount={(selectedClipIds.length ? selectedClipIds : selectedClip ? [selectedClip.id] : []).filter((id) => {
+            const clip = clips.find((item) => item.id === id);
+            const track = tracks.find((item) => item.id === clip?.trackId);
+            return Boolean(clip && clip.kind !== 'audio' && !clip.locked && !track?.locked);
+          }).length}
           onApplyPreset={(item) => {
             const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
             handleApplyCatalogPresetToClips(targets, item);
