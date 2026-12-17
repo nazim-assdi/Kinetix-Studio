@@ -113,6 +113,7 @@ import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ExtensionsManager, type ExtensionApiAction } from './components/ExtensionsManager';
+import { NMotionPanel } from './components/NMotionPanel';
 import { WorkspaceManagerModal, type SavedWorkspaceProfile } from './components/WorkspaceManagerModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
@@ -639,6 +640,7 @@ export default function App() {
   }, []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [nMotionOpen, setNMotionOpen] = useState(false);
   const [extensionsStartInstall, setExtensionsStartInstall] = useState(false);
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
@@ -5738,6 +5740,7 @@ export default function App() {
           setExtensionsStartInstall(Boolean(startInstall));
           setExtensionsOpen(true);
         }}
+        onOpenNMotion={() => { setPreviewPreset(null); setNMotionOpen(true); }}
         onFitWorkspace={fitWorkspaceToScreen}
         isPrecompEditing={compositionStack.length > 0}
         onExitPrecomp={handleExitPrecomp}
@@ -6656,6 +6659,18 @@ export default function App() {
           startWithInstall={extensionsStartInstall}
           onClose={() => setExtensionsOpen(false)}
           onApiCall={handleExtensionApiCall}
+        />
+      )}
+      {nMotionOpen && (
+        <NMotionPanel
+          selectedClip={selectedClip}
+          selectedClipIds={selectedClipIds}
+          onApplyPreset={(item) => {
+            const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
+            handleApplyCatalogPresetToClips(targets, item);
+          }}
+          onPreviewPreset={setPreviewPreset}
+          onClose={() => { setNMotionOpen(false); setPreviewPreset(null); }}
         />
       )}
     </div>
