@@ -43,6 +43,54 @@ export const MOTION_PRESET_PACKS: MotionPresetItem[] = [
     description: 'Gentle 3D Z-drift + Y-tilt continuous depth motion.',
     accentColor: '#0EA5E9',
   },
+  {
+    id: 'fade_lift_in',
+    name: 'Fade Lift Reveal',
+    vendor: 'FX',
+    category: 'Animation',
+    description: 'A clean opacity fade paired with a soft vertical lift.',
+    accentColor: '#38BDF8',
+  },
+  {
+    id: 'zoom_reveal',
+    name: 'Cinematic Zoom Reveal',
+    vendor: 'FX',
+    category: 'Animation',
+    description: 'A smooth scale-up reveal with a timed opacity fade.',
+    accentColor: '#60A5FA',
+  },
+  {
+    id: 'spin_reveal',
+    name: 'Spin & Settle',
+    vendor: 'FX',
+    category: 'Animation',
+    description: 'A controlled rotation reveal that settles into the original angle.',
+    accentColor: '#A78BFA',
+  },
+  {
+    id: 'flip_x_reveal',
+    name: '3D Vertical Flip',
+    vendor: 'FX',
+    category: 'Animation',
+    description: 'A 3D X-axis flip with a clean opacity reveal.',
+    accentColor: '#8B5CF6',
+  },
+  {
+    id: 'rubber_pop',
+    name: 'Rubber Pop',
+    vendor: 'FX',
+    category: 'Animation',
+    description: 'A springy multi-stage scale bounce with a crisp settle.',
+    accentColor: '#F472B6',
+  },
+  {
+    id: 'tilt_settle',
+    name: 'Dynamic Tilt Settle',
+    vendor: 'FX',
+    category: 'Animation',
+    description: 'A quick rotational tilt that eases back to level.',
+    accentColor: '#F59E0B',
+  },
 
   // FX transitions — Transitions & Glitch Packs
   {
@@ -131,6 +179,8 @@ export function applyMotionPresetToClip(
   const baseOpacity = Number.isFinite(clip.transform.opacity) ? clip.transform.opacity : 100;
   const baseX = Number.isFinite(clip.transform.x) ? clip.transform.x : 0;
   const baseZ = Number.isFinite(clip.transform.z) ? clip.transform.z : 0;
+  const baseRotation = Number.isFinite(clip.transform.rotation) ? clip.transform.rotation : 0;
+  const baseRotationX = Number.isFinite(clip.transform.rotationX) ? clip.transform.rotationX : 0;
   const baseRotationY = Number.isFinite(clip.transform.rotationY) ? clip.transform.rotationY : 0;
   const opacityAt = (factor: number) => Math.max(0, Math.min(100, baseOpacity * factor));
   const idSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -214,6 +264,113 @@ export function applyMotionPresetToClip(
           rotationY: [
             { id: `kf_pry1_${idSuffix}`, time: 0, value: baseRotationY - 10, easing: 'ease-in-out' },
             { id: `kf_pry2_${idSuffix}`, time: dur, value: baseRotationY + 10, easing: 'linear' },
+          ],
+        },
+      };
+
+    case 'fade_lift_in':
+      return {
+        ...clip,
+        keyframes: {
+          ...clip.keyframes,
+          y: [
+            { id: `kf_fli_y1_${idSuffix}`, time: 0, value: (Number.isFinite(clip.transform.y) ? clip.transform.y : 0) + 120, easing: 'ease-out' },
+            { id: `kf_fli_y2_${idSuffix}`, time: inEnd, value: Number.isFinite(clip.transform.y) ? clip.transform.y : 0, easing: 'linear' },
+          ],
+          opacity: [
+            { id: `kf_fli_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
+            { id: `kf_fli_o2_${idSuffix}`, time: Math.min(inEnd, 0.3), value: opacityAt(1), easing: 'linear' },
+          ],
+        },
+      };
+
+    case 'zoom_reveal':
+      return {
+        ...clip,
+        keyframes: {
+          ...clip.keyframes,
+          scale: [
+            { id: `kf_zr_s1_${idSuffix}`, time: 0, value: baseScale * 0.58, easing: 'ease-out' },
+            { id: `kf_zr_s2_${idSuffix}`, time: inEnd, value: baseScale, easing: 'linear' },
+          ],
+          opacity: [
+            { id: `kf_zr_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
+            { id: `kf_zr_o2_${idSuffix}`, time: Math.min(inEnd, 0.28), value: opacityAt(1), easing: 'linear' },
+          ],
+        },
+      };
+
+    case 'spin_reveal':
+      return {
+        ...clip,
+        keyframes: {
+          ...clip.keyframes,
+          rotation: [
+            { id: `kf_sr_r1_${idSuffix}`, time: 0, value: baseRotation - 135, easing: 'overshoot' },
+            { id: `kf_sr_r2_${idSuffix}`, time: inEnd, value: baseRotation, easing: 'linear' },
+          ],
+          scale: [
+            { id: `kf_sr_s1_${idSuffix}`, time: 0, value: baseScale * 0.72, easing: 'ease-out' },
+            { id: `kf_sr_s2_${idSuffix}`, time: inEnd, value: baseScale, easing: 'linear' },
+          ],
+          opacity: [
+            { id: `kf_sr_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
+            { id: `kf_sr_o2_${idSuffix}`, time: Math.min(inEnd, 0.3), value: opacityAt(1), easing: 'linear' },
+          ],
+        },
+      };
+
+    case 'flip_x_reveal':
+      return {
+        ...clip,
+        is3D: true,
+        keyframes: {
+          ...clip.keyframes,
+          rotationX: [
+            { id: `kf_fx_r1_${idSuffix}`, time: 0, value: baseRotationX - 88, easing: 'overshoot' },
+            { id: `kf_fx_r2_${idSuffix}`, time: inEnd, value: baseRotationX, easing: 'linear' },
+          ],
+          opacity: [
+            { id: `kf_fx_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
+            { id: `kf_fx_o2_${idSuffix}`, time: Math.min(inEnd, 0.25), value: opacityAt(1), easing: 'linear' },
+          ],
+        },
+      };
+
+    case 'rubber_pop': {
+      const peakTime = Math.max(0.001, inEnd * 0.48);
+      const settleTime = Math.max(peakTime + 0.001, inEnd * 0.78);
+      return {
+        ...clip,
+        keyframes: {
+          ...clip.keyframes,
+          scale: [
+            { id: `kf_rp_s1_${idSuffix}`, time: 0, value: baseScale * 0.62, easing: 'ease-out' },
+            { id: `kf_rp_s2_${idSuffix}`, time: peakTime, value: baseScale * 1.12, easing: 'elastic' },
+            { id: `kf_rp_s3_${idSuffix}`, time: settleTime, value: baseScale * 0.96, easing: 'ease-out' },
+            { id: `kf_rp_s4_${idSuffix}`, time: inEnd, value: baseScale, easing: 'linear' },
+          ],
+          opacity: [
+            { id: `kf_rp_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
+            { id: `kf_rp_o2_${idSuffix}`, time: Math.min(inEnd, 0.2), value: opacityAt(1), easing: 'linear' },
+          ],
+        },
+      };
+    }
+
+    case 'tilt_settle':
+      return {
+        ...clip,
+        keyframes: {
+          ...clip.keyframes,
+          rotation: [
+            { id: `kf_ts_r1_${idSuffix}`, time: 0, value: baseRotation - 18, easing: 'ease-out' },
+            { id: `kf_ts_r2_${idSuffix}`, time: Math.max(0.001, inEnd * 0.72), value: baseRotation + 3, easing: 'overshoot' },
+            { id: `kf_ts_r3_${idSuffix}`, time: inEnd, value: baseRotation, easing: 'linear' },
+          ],
+          opacity: [
+            { id: `kf_ts_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
+            { id: `kf_ts_o2_${idSuffix}`, time: Math.min(inEnd, 0.25), value: opacityAt(1), easing: 'linear' },
           ],
         },
       };
