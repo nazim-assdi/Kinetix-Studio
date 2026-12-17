@@ -12,6 +12,7 @@ type Direction = Exclude<NonNullable<MotionPresetItem['motionVariant']>['directi
 interface NMotionPanelProps {
   selectedClip: TimelineClip | null;
   selectedClipIds: string[];
+  applicableLayerCount: number;
   onApplyPreset: (item: MotionPresetItem) => void;
   onPreviewPreset: (item: MotionPresetItem | null) => void;
   onClose: () => void;
@@ -50,7 +51,7 @@ function tabMatches(item: MotionPresetItem, tab: NMotionTab): boolean {
   return true;
 }
 
-export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, selectedClipIds, onApplyPreset, onPreviewPreset, onClose }) => {
+export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, selectedClipIds, applicableLayerCount, onApplyPreset, onPreviewPreset, onClose }) => {
   const [activeTab, setActiveTab] = useState<NMotionTab>('Animation');
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState<'featured' | 'name' | 'recent'>('featured');
@@ -99,8 +100,10 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
 
   const selectedPreset = filteredPresets.find((item) => item.id === selectedId) ?? allPresets.find((item) => item.id === selectedId) ?? null;
   const targetCount = selectedClipIds.length || (selectedClip ? 1 : 0);
-  const canApply = Boolean(targetCount && selectedClip && !selectedClip.locked);
   const settings = { direction, easing, duration, intensity };
+  const canApplyPreset = (item: MotionPresetItem) => Boolean(
+    item.assetTemplate || item.assetTemplates?.length || item.iconPresetId || item.pngAssetPresetId || item.texturePresetId || item.category === '3D Rig' || applicableLayerCount > 0
+  );
   const configured = (item: MotionPresetItem) => configurePreset(item, settings);
 
   const rememberUse = (id: string) => {
@@ -120,7 +123,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   };
 
   const applyPreset = (item: MotionPresetItem) => {
-    if (!canApply) { setNotice('Select an unlocked video, image, text or shape layer on the timeline first.'); return; }
+    if (!canApplyPreset(item)) { setNotice('Select an unlocked timeline layer first. Titles, graphics and 3D rigs can be added at the playhead without a selection.'); return; }
     rememberUse(item.id);
     onPreviewPreset(null);
     onApplyPreset(configured(item));
@@ -302,7 +305,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
                       <button type="button" onClick={() => toggleFavorite(item.id)} aria-label={favorites.includes(item.id) ? 'Remove favorite' : 'Add favorite'} aria-pressed={favorites.includes(item.id)} className={'rounded-md p-1.5 ' + (favorites.includes(item.id) ? 'text-[#F6C86C]' : 'text-[#7489A2] hover:bg-[#2A3D53] hover:text-white')}><Star className={'h-3 w-3 ' + (favorites.includes(item.id) ? 'fill-current' : '')} /></button>
                       <button type="button" onClick={() => previewPreset(item)} title="Preview in Program Monitor" className="rounded-md p-1.5 text-[#8CB9E8] hover:bg-[#243C58] hover:text-white"><Play className="h-3 w-3" /></button>
                       <button type="button" onClick={() => saveConfiguredPreset(item)} title="Save custom preset" className="rounded-md p-1.5 text-[#91A6BE] hover:bg-[#2A3D53] hover:text-white"><Download className="h-3 w-3" /></button>
-                      <button type="button" disabled={!canApply} onClick={() => applyPreset(item)} title={canApply ? 'Apply to selected layer' : 'Select an unlocked layer first'} className="ml-auto flex items-center gap-1 rounded-md border border-[#426B91] bg-[#26496B] px-2 py-1 text-[8px] font-bold text-[#DDEEFF] hover:bg-[#315D87] disabled:cursor-not-allowed disabled:opacity-35"><Check className="h-3 w-3" /> Apply</button>
+                      <button type="button" disabled={!canApplyPreset(item)} onClick={() => applyPreset(item)} title={canApplyPreset(item) ? 'Apply to selected layer or add at playhead' : 'Select an unlocked layer first'} className="ml-auto flex items-center gap-1 rounded-md border border-[#426B91] bg-[#26496B] px-2 py-1 text-[8px] font-bold text-[#DDEEFF] hover:bg-[#315D87] disabled:cursor-not-allowed disabled:opacity-35"><Check className="h-3 w-3" /> Apply</button>
                     </div>
                   </article>)}
                 </div> : <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-[#344A62] bg-[#151F2B] px-6 text-center"><Sparkles className="h-7 w-7 text-[#658DBA]" /><p className="mt-3 text-[11px] font-semibold text-[#D7E4F3]">No presets found</p><p className="mt-1 max-w-xs text-[9px] leading-4 text-[#859AB2]">{activeTab === 'Favorites' ? 'Star presets to build your favorites collection.' : activeTab === 'Installed' ? 'Import a .kxtpack or save a custom preset to start your collection.' : 'Try a different search term or category.'}</p></div>}
@@ -310,7 +313,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
               </div>
             </div>
 
-            <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#2B3D51] bg-[#172230] px-4 py-2.5"><div className="min-w-0 flex-1 text-[9px] text-[#8398B1]">{notice || (selectedPreset ? selectedPreset.name + ' selected · ' + selectedPreset.description : 'Choose a preset to preview, customize or apply.')}</div>{selectedPreset && <button type="button" onClick={() => previewPreset(selectedPreset)} className="rounded-lg border border-[#3A6289] bg-[#1D344C] px-3 py-2 text-[9px] font-semibold text-[#CDE4FF] hover:bg-[#284969]">Preview</button>}{selectedPreset && <button type="button" disabled={!canApply} onClick={() => applyPreset(selectedPreset)} className="flex items-center gap-1.5 rounded-lg bg-[#3978B8] px-4 py-2 text-[9px] font-bold text-white hover:bg-[#468BCF] disabled:opacity-35"><Check className="h-3.5 w-3.5" />Apply to Timeline</button>}</footer>
+            <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#2B3D51] bg-[#172230] px-4 py-2.5"><div className="min-w-0 flex-1 text-[9px] text-[#8398B1]">{notice || (selectedPreset ? selectedPreset.name + ' selected · ' + selectedPreset.description : 'Choose a preset to preview, customize or apply.')}</div>{selectedPreset && <button type="button" onClick={() => previewPreset(selectedPreset)} className="rounded-lg border border-[#3A6289] bg-[#1D344C] px-3 py-2 text-[9px] font-semibold text-[#CDE4FF] hover:bg-[#284969]">Preview</button>}{selectedPreset && <button type="button" disabled={!canApplyPreset(selectedPreset)} onClick={() => applyPreset(selectedPreset)} className="flex items-center gap-1.5 rounded-lg bg-[#3978B8] px-4 py-2 text-[9px] font-bold text-white hover:bg-[#468BCF] disabled:opacity-35"><Check className="h-3.5 w-3.5" />Apply to Timeline</button>}</footer>
           </main>
         </div>
       </div>
