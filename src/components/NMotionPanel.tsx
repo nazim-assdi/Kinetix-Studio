@@ -36,9 +36,19 @@ function readStringArray(key: string): string[] {
   } catch { return []; }
 }
 
-function configurePreset(item: MotionPresetItem, settings: { direction: Direction; easing: Easing; duration: number; intensity: number }): MotionPresetItem {
+function configurePreset(
+  item: MotionPresetItem,
+  settings: { direction: Direction; easing: Easing; duration: number; intensity: number },
+  overrideVariant: boolean,
+): MotionPresetItem {
   if (item.category !== 'Animation' && item.category !== 'Transition') return item;
-  return { ...item, motionVariant: { ...(item.motionVariant ?? {}), ...settings } };
+  return {
+    ...item,
+    motionVariant: {
+      ...(item.motionVariant ?? {}),
+      ...(overrideVariant ? settings : {}),
+    },
+  };
 }
 
 function tabMatches(item: MotionPresetItem, tab: NMotionTab): boolean {
@@ -68,6 +78,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   const [easing, setEasing] = useState<Easing>('ease-out');
   const [duration, setDuration] = useState(0.8);
   const [intensity, setIntensity] = useState(1);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [visibleCount, setVisibleCount] = useState(72);
   const packInputRef = useRef<HTMLInputElement>(null);
 
@@ -110,7 +121,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
       item.category === 'Animation' || item.category === 'Transition' || item.category === 'Effects' || item.category === 'Color LUT' || item.effectType || item.lutName
     ))
   );
-  const configured = (item: MotionPresetItem) => configurePreset(item, settings);
+  const configured = (item: MotionPresetItem) => configurePreset(item, settings, settingsDirty);
 
   const rememberUse = (id: string) => {
     setRecentIds((previous) => {
@@ -139,7 +150,19 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   const previewPreset = (item: MotionPresetItem) => {
     setSelectedId(item.id);
     rememberUse(item.id);
-    onPreviewPreset(configured(item));
+    const previewSettings = settingsDirty ? settings : {
+      direction: item.motionVariant?.direction ?? 'left',
+      easing: item.motionVariant?.easing ?? 'ease-out',
+      duration: item.motionVariant?.duration ?? 0.8,
+      intensity: item.motionVariant?.intensity ?? 1,
+    };
+    if (!settingsDirty) {
+      setDirection(previewSettings.direction);
+      setEasing(previewSettings.easing);
+      setDuration(previewSettings.duration);
+      setIntensity(previewSettings.intensity);
+    }
+    onPreviewPreset(configurePreset(item, previewSettings, settingsDirty));
     setNotice('Previewing ' + item.name + ' in the Program Monitor.');
   };
 
@@ -238,6 +261,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
     setEasing(item.motionVariant?.easing ?? 'ease-out');
     setDuration(item.motionVariant?.duration ?? 0.8);
     setIntensity(item.motionVariant?.intensity ?? 1);
+    setSettingsDirty(false);
     setNotice('');
   };
 
@@ -287,10 +311,10 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
             </div>
 
             {settingsOpen && <section className="grid shrink-0 grid-cols-2 gap-3 border-b border-[#30445B] bg-[#192738] px-4 py-3 lg:grid-cols-4">
-              <label className="text-[9px] font-semibold text-[#AFC2D8]">Direction<select value={direction} onChange={(event) => setDirection(event.target.value as Direction)} className="mt-1.5 h-8 w-full rounded-md border border-[#3A526C] bg-[#101A26] px-2 text-[10px] text-white"><option value="left">From Left</option><option value="right">From Right</option><option value="up">From Top</option><option value="down">From Bottom</option><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="center">Center</option></select></label>
-              <label className="text-[9px] font-semibold text-[#AFC2D8]">Easing<select value={easing} onChange={(event) => setEasing(event.target.value as Easing)} className="mt-1.5 h-8 w-full rounded-md border border-[#3A526C] bg-[#101A26] px-2 text-[10px] text-white"><option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In Out</option><option value="bezier">Bezier</option><option value="elastic">Elastic</option><option value="overshoot">Overshoot</option></select></label>
-              <label className="text-[9px] font-semibold text-[#AFC2D8]">Duration <span className="float-right font-mono text-[#D6E7FC]">{duration.toFixed(2)}s</span><input type="range" min="0.1" max="3.5" step="0.05" value={duration} onChange={(event) => setDuration(Number(event.target.value))} className="mt-3 w-full accent-[#65A7F5]" /></label>
-              <label className="text-[9px] font-semibold text-[#AFC2D8]">Intensity <span className="float-right font-mono text-[#D6E7FC]">{intensity.toFixed(2)}×</span><input type="range" min="0.1" max="3" step="0.05" value={intensity} onChange={(event) => setIntensity(Number(event.target.value))} className="mt-3 w-full accent-[#65A7F5]" /></label>
+              <label className="text-[9px] font-semibold text-[#AFC2D8]">Direction<select value={direction} onChange={(event) => { setDirection(event.target.value as Direction); setSettingsDirty(true); }} className="mt-1.5 h-8 w-full rounded-md border border-[#3A526C] bg-[#101A26] px-2 text-[10px] text-white"><option value="left">From Left</option><option value="right">From Right</option><option value="up">From Top</option><option value="down">From Bottom</option><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="center">Center</option></select></label>
+              <label className="text-[9px] font-semibold text-[#AFC2D8]">Easing<select value={easing} onChange={(event) => { setEasing(event.target.value as Easing); setSettingsDirty(true); }} className="mt-1.5 h-8 w-full rounded-md border border-[#3A526C] bg-[#101A26] px-2 text-[10px] text-white"><option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In Out</option><option value="bezier">Bezier</option><option value="elastic">Elastic</option><option value="overshoot">Overshoot</option></select></label>
+              <label className="text-[9px] font-semibold text-[#AFC2D8]">Duration <span className="float-right font-mono text-[#D6E7FC]">{duration.toFixed(2)}s</span><input type="range" min="0.1" max="3.5" step="0.05" value={duration} onChange={(event) => { setDuration(Number(event.target.value)); setSettingsDirty(true); }} className="mt-3 w-full accent-[#65A7F5]" /></label>
+              <label className="text-[9px] font-semibold text-[#AFC2D8]">Intensity <span className="float-right font-mono text-[#D6E7FC]">{intensity.toFixed(2)}×</span><input type="range" min="0.1" max="3" step="0.05" value={intensity} onChange={(event) => { setIntensity(Number(event.target.value)); setSettingsDirty(true); }} className="mt-3 w-full accent-[#65A7F5]" /></label>
             </section>}
 
             {packManagerOpen && <section className="shrink-0 border-b border-[#30445B] bg-[#131F2D] px-4 py-3">
