@@ -19,7 +19,7 @@ test('N Motion builds deterministic preview clips for editable multi-layer title
   const item = preset({
     assetTemplates: [
       { kind: 'text', duration: 4, offset: { x: -120 }, defaultText: { text: 'TITLE', fontSize: 56, color: '#FFFFFF', fontWeight: 700, letterSpacing: 2, align: 'center' } },
-      { kind: 'shape', duration: 4, offset: { y: 120 }, defaultShape: { shapeType: 'rectangle', width: 500, height: 90, fillColor: '#172A44', strokeColor: '#60A5FA', strokeWidth: 2, cornerRadius: 12, sides: 4 } },
+      { kind: 'shape', duration: 4, offset: { y: 120 }, defaultShape: { shapeType: 'rect', width: 500, height: 90, fillColor: '#172A44', strokeColor: '#60A5FA', strokeWidth: 2, cornerRadius: 12, sides: 4 } },
     ],
   });
   const clips = createCatalogPreviewClips(item, { trackId: 'video-1', start: 3.25 });
