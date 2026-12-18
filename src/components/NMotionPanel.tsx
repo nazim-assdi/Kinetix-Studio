@@ -21,7 +21,7 @@ interface NMotionPanelProps {
 const FAVORITES_KEY = 'kinetix_library_favorites_v1';
 const PACKS_KEY = 'kinetix_custom_preset_packs_v1';
 const RECENTS_KEY = 'n_motion_recent_v1';
-const MOTION_CATEGORIES = new Set(['Animation', 'Transition', 'Effects', 'Titles', 'Graphics', '3D Rig', 'Callouts', 'Captions']);
+const MOTION_CATEGORIES = new Set(['Animation', 'Transition', 'Effects', 'Color LUT', 'Titles', 'Graphics', '3D Rig', 'Callouts', 'Captions', 'Shapes', 'Backgrounds', 'Particles', 'Visualizers', 'Icons', 'Frames', 'Dividers', 'Infographics', 'Social Kits', 'UI Elements', 'Decorative', 'Textures', 'Icon Sets', 'PNG Assets']);
 const NAV: Array<{ id: NMotionTab; label: string }> = [
   { id: 'Animation', label: 'Animations' }, { id: 'Transition', label: 'Transitions' },
   { id: 'Effects', label: 'Effects' }, { id: 'Titles', label: 'Titles & Text' },
@@ -46,7 +46,7 @@ function tabMatches(item: MotionPresetItem, tab: NMotionTab): boolean {
   if (tab === 'Animation') return item.category === 'Animation';
   if (tab === 'Transition') return item.category === 'Transition';
   if (tab === 'Effects') return item.category === 'Effects';
-  if (tab === 'Titles') return ['Titles', 'Graphics', 'Callouts', 'Captions'].includes(item.category);
+  if (tab === 'Titles') return ['Titles', 'Graphics', 'Callouts', 'Captions', 'Infographics', 'Social Kits', 'UI Elements', 'Decorative'].includes(item.category);
   if (tab === '3D') return item.category === '3D Rig' || /\b3d\b|camera|parallax|orbit/i.test(item.name);
   return true;
 }
@@ -101,8 +101,14 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   const selectedPreset = filteredPresets.find((item) => item.id === selectedId) ?? allPresets.find((item) => item.id === selectedId) ?? null;
   const targetCount = selectedClipIds.length || (selectedClip ? 1 : 0);
   const settings = { direction, easing, duration, intensity };
-  const canApplyPreset = (item: MotionPresetItem) => Boolean(
-    item.assetTemplate || item.assetTemplates?.length || item.iconPresetId || item.pngAssetPresetId || item.texturePresetId || item.category === '3D Rig' || ['camera_3d_push', 'three_point_light', 'lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(item.id) || applicableLayerCount > 0
+  const isStandalonePreset = (item: MotionPresetItem) => Boolean(
+    item.assetTemplate || item.assetTemplates?.length || item.iconPresetId || item.pngAssetPresetId || item.texturePresetId || item.category === '3D Rig' || ['camera_3d_push', 'three_point_light', 'lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(item.id)
+  );
+  const canApplyPreset = (item: MotionPresetItem) => Boolean(isStandalonePreset(item) || applicableLayerCount > 0);
+  const canPreviewPreset = (item: MotionPresetItem) => Boolean(
+    isStandalonePreset(item) || (applicableLayerCount > 0 && (
+      item.category === 'Animation' || item.category === 'Transition' || item.category === 'Effects' || item.category === 'Color LUT' || item.effectType || item.lutName
+    ))
   );
   const configured = (item: MotionPresetItem) => configurePreset(item, settings);
 
@@ -303,7 +309,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
                     </button>
                     <div className="flex items-center gap-1 border-t border-[#293B50] px-2 py-1.5">
                       <button type="button" onClick={() => toggleFavorite(item.id)} aria-label={favorites.includes(item.id) ? 'Remove favorite' : 'Add favorite'} aria-pressed={favorites.includes(item.id)} className={'rounded-md p-1.5 ' + (favorites.includes(item.id) ? 'text-[#F6C86C]' : 'text-[#7489A2] hover:bg-[#2A3D53] hover:text-white')}><Star className={'h-3 w-3 ' + (favorites.includes(item.id) ? 'fill-current' : '')} /></button>
-                      <button type="button" onClick={() => previewPreset(item)} title="Preview in Program Monitor" className="rounded-md p-1.5 text-[#8CB9E8] hover:bg-[#243C58] hover:text-white"><Play className="h-3 w-3" /></button>
+                      <button type="button" disabled={!canPreviewPreset(item)} onClick={() => previewPreset(item)} title={canPreviewPreset(item) ? 'Preview in Program Monitor' : 'Select an editable layer to preview'} className="rounded-md p-1.5 text-[#8CB9E8] hover:bg-[#243C58] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"><Play className="h-3 w-3" /></button>
                       <button type="button" onClick={() => saveConfiguredPreset(item)} title="Save custom preset" className="rounded-md p-1.5 text-[#91A6BE] hover:bg-[#2A3D53] hover:text-white"><Download className="h-3 w-3" /></button>
                       <button type="button" disabled={!canApplyPreset(item)} onClick={() => applyPreset(item)} title={canApplyPreset(item) ? 'Apply to selected layer or add at playhead' : 'Select an unlocked layer first'} className="ml-auto flex items-center gap-1 rounded-md border border-[#426B91] bg-[#26496B] px-2 py-1 text-[8px] font-bold text-[#DDEEFF] hover:bg-[#315D87] disabled:cursor-not-allowed disabled:opacity-35"><Check className="h-3 w-3" /> Apply</button>
                     </div>
@@ -313,7 +319,7 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
               </div>
             </div>
 
-            <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#2B3D51] bg-[#172230] px-4 py-2.5"><div className="min-w-0 flex-1 text-[9px] text-[#8398B1]">{notice || (selectedPreset ? selectedPreset.name + ' selected · ' + selectedPreset.description : 'Choose a preset to preview, customize or apply.')}</div>{selectedPreset && <button type="button" onClick={() => previewPreset(selectedPreset)} className="rounded-lg border border-[#3A6289] bg-[#1D344C] px-3 py-2 text-[9px] font-semibold text-[#CDE4FF] hover:bg-[#284969]">Preview</button>}{selectedPreset && <button type="button" disabled={!canApplyPreset(selectedPreset)} onClick={() => applyPreset(selectedPreset)} className="flex items-center gap-1.5 rounded-lg bg-[#3978B8] px-4 py-2 text-[9px] font-bold text-white hover:bg-[#468BCF] disabled:opacity-35"><Check className="h-3.5 w-3.5" />Apply to Timeline</button>}</footer>
+            <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#2B3D51] bg-[#172230] px-4 py-2.5"><div className="min-w-0 flex-1 text-[9px] text-[#8398B1]">{notice || (selectedPreset ? selectedPreset.name + ' selected · ' + selectedPreset.description : 'Choose a preset to preview, customize or apply.')}</div>{selectedPreset && <button type="button" disabled={!canPreviewPreset(selectedPreset)} onClick={() => previewPreset(selectedPreset)} className="rounded-lg border border-[#3A6289] bg-[#1D344C] px-3 py-2 text-[9px] font-semibold text-[#CDE4FF] hover:bg-[#284969] disabled:cursor-not-allowed disabled:opacity-35">Preview</button>}{selectedPreset && <button type="button" disabled={!canApplyPreset(selectedPreset)} onClick={() => applyPreset(selectedPreset)} className="flex items-center gap-1.5 rounded-lg bg-[#3978B8] px-4 py-2 text-[9px] font-bold text-white hover:bg-[#468BCF] disabled:opacity-35"><Check className="h-3.5 w-3.5" />Apply to Timeline</button>}</footer>
           </main>
         </div>
       </div>
