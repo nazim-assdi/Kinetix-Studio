@@ -17,7 +17,7 @@ export function evaluateEffectParamValue(effect: EffectItem, paramKey: string, l
 
 export function upsertEffectParamKeyframe(effect: EffectItem, paramKey: string, localTime: number, value: number): EffectItem {
   const keyframes = [...(effect.keyframes?.[paramKey] ?? [])];
-  const index = keyframes.findIndex((item) => Math.abs(item.time - localTime) <= 0.000001);
+  const index = keyframes.findIndex((item) => Math.abs(item.time - localTime) <= KEYFRAME_EPSILON);
   if (index >= 0) keyframes[index] = { ...keyframes[index], value };
   else keyframes.push({
     id: `kf_fx_${effect.id}_${paramKey}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,

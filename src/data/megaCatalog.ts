@@ -286,6 +286,12 @@ function buildMegaCatalog(): MotionPresetItem[] {
     { prefix: '3D Twist Flip', basePresetId: 'flip_3d_in', color: '#8B5CF6' },
     { prefix: 'Kinetic Slam', basePresetId: 'kinetic_scale_drop', color: '#6366F1' },
     { prefix: 'Parallax Drift', basePresetId: 'parallax_float', color: '#0EA5E9' },
+    { prefix: 'Fade Lift', basePresetId: 'fade_lift_in', color: '#38BDF8' },
+    { prefix: 'Cinematic Zoom', basePresetId: 'zoom_reveal', color: '#60A5FA' },
+    { prefix: 'Spin & Settle', basePresetId: 'spin_reveal', color: '#A78BFA' },
+    { prefix: '3D Vertical Flip', basePresetId: 'flip_x_reveal', color: '#8B5CF6' },
+    { prefix: 'Rubber Pop', basePresetId: 'rubber_pop', color: '#F472B6' },
+    { prefix: 'Dynamic Tilt', basePresetId: 'tilt_settle', color: '#F59E0B' },
   ];
   const speeds = [
     { label: '0.30s Snap', duration: 0.30, intensity: 0.75 },

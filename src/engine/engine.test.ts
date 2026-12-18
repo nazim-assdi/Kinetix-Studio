@@ -573,6 +573,20 @@ test('uniform Scale keyframes animate inherited X/Y/Z scale channels', () => {
   assert.equal(middle.scaleZ, 150);
 });
 
+test('first 3D axis scale keyframe captures inherited uniform Scale instead of zero', () => {
+  const clip = makeClip({
+    is3D: true,
+    transform: {
+      x: 0, y: 0, z: 0, scale: 125,
+      rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    },
+  });
+
+  const animated = togglePropertyKeyframing(clip, 'scaleX', 1);
+  assert.equal(animated.keyframes.scaleX?.[0]?.value, 125);
+  assert.equal(evaluateClipTransform(animated, clip.start + 1).scaleX, 125);
+});
+
 test('explicit axis scale keyframes remain independent of uniform Scale animation', () => {
   let clip = makeClip();
   clip = upsertKeyframe(clip, 'scale', 0, 100, 'linear');
@@ -1220,7 +1234,7 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
 });
 
 test('creative library exposes a large unique catalog with editable graphic variants', () => {
-  assert.ok(MEGA_CATALOG.length > 12000 && MEGA_CATALOG.length <= 13000, `Expected expanded duplicate-free catalog with 1000 icon and PNG variants plus expanded materials, got ${MEGA_CATALOG.length}`);
+  assert.ok(MEGA_CATALOG.length > 12000 && MEGA_CATALOG.length <= 14000, `Expected expanded duplicate-free catalog with 1000 icon and PNG variants plus expanded materials, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
@@ -1247,7 +1261,7 @@ test('creative library exposes a large unique catalog with editable graphic vari
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Icons').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'path')));
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Captions').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'caption')));
   assert.ok(MEGA_CATALOG.filter((item) => item.assetTemplates && item.assetTemplates.length > 1).length > 2500);
-  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Animation' && item.motionVariant).length, 1400);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Animation' && item.motionVariant).length, 3080);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Transition' && item.motionVariant).length, 468);
 });
 

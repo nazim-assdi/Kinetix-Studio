@@ -113,6 +113,7 @@ import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ExtensionsManager, type ExtensionApiAction } from './components/ExtensionsManager';
+import { NMotionPanel } from './components/NMotionPanel';
 import { WorkspaceManagerModal, type SavedWorkspaceProfile } from './components/WorkspaceManagerModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
@@ -639,6 +640,7 @@ export default function App() {
   }, []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [nMotionOpen, setNMotionOpen] = useState(false);
   const [extensionsStartInstall, setExtensionsStartInstall] = useState(false);
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
@@ -2809,7 +2811,8 @@ export default function App() {
     (clipId: string, anchorX: number, anchorY: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        const current = evaluateClipTransform(clip, localTime);
+        // Transform evaluation accepts absolute sequence time, not clip-local time.
+        const current = evaluateClipTransform(clip, playheadRef.current);
         const deltaAnchorX = anchorX - (current.anchorX ?? 0);
         const deltaAnchorY = anchorY - (current.anchorY ?? 0);
         const radians = (current.rotation * Math.PI) / 180;
@@ -3711,6 +3714,32 @@ export default function App() {
 
   // Apply Motion Bro / Mr Horse / AEJuice Preset
   const handleApplyMotionPreset = (presetId: string) => {
+    if (presetId === 'cyber_neon_title') {
+      const asset: ProjectAsset = {
+        id: 'asset_cyber_title_' + Date.now(),
+        name: 'Cyber Neon Title',
+        kind: 'text',
+        duration: 4,
+        defaultText: {
+          text: 'KINETIX',
+          fontSize: 92,
+          color: '#67E8F9',
+          fontWeight: 800,
+          letterSpacing: 12,
+          align: 'center',
+        },
+      };
+      const clip = buildClipFromAsset(asset);
+      if (clip) {
+        const animated = applyMotionPresetToClip(clip, presetId);
+        setAssets((current) => [asset, ...current]);
+        commitHistory(tracks, [...clips, animated]);
+        setSelectedClipId(animated.id);
+        setSelectedClipIds([animated.id]);
+      }
+      return;
+    }
+
     if (presetId === 'camera_3d_push') {
       const camAsset: ProjectAsset = {
         id: `asset_cam_${Date.now()}`,
@@ -3742,7 +3771,43 @@ export default function App() {
     }
 
     if (presetId === 'three_point_light') {
-      handleQuickAddLayer('light');
+      const seed = Date.now();
+      const rig = [
+        { name: 'Key Light · Warm', x: -320, y: -180, z: 240, color: '#FFE0B2', intensity: 150 },
+        { name: 'Fill Light · Cool', x: 320, y: -80, z: 140, color: '#9BCBFF', intensity: 78 },
+        { name: 'Rim Light · Cyan', x: 0, y: 280, z: -220, color: '#75E7FF', intensity: 132 },
+      ];
+      const newAssets: ProjectAsset[] = [];
+      const newClips: TimelineClip[] = [];
+      rig.forEach((light, index) => {
+        const asset: ProjectAsset = {
+          id: 'asset_light_rig_' + seed + '_' + index,
+          name: light.name,
+          kind: 'light',
+          duration: 6,
+          defaultLight: {
+            lightType: 'spot',
+            color: light.color,
+            intensity: light.intensity,
+            coneAngle: 70,
+            falloff: 45,
+            castShadows: true,
+          },
+        };
+        const clip = buildClipFromAsset(asset);
+        if (!clip) return;
+        clip.transform = { ...clip.transform, x: light.x, y: light.y, z: light.z };
+        newAssets.push(asset);
+        newClips.push(clip);
+      });
+      if (newClips.length) {
+        setAssets((current) => [...newAssets, ...current]);
+        commitHistory(tracks, [...clips, ...newClips]);
+        setSelectedClipId(newClips[0].id);
+        setSelectedClipIds(newClips.map((clip) => clip.id));
+        setSaveBadgeText('Added complete 3-point lighting rig · Key, Fill and Rim');
+        window.setTimeout(() => setSaveBadgeText(null), 2200);
+      }
       return;
     }
 
@@ -3767,23 +3832,41 @@ export default function App() {
         ltClip.transform.x = -260;
         ltClip.transform.y = 210;
         const animated = applyMotionPresetToClip(ltClip, 'smooth_slide_in');
+        setAssets((current) => [ltAsset, ...current]);
         commitHistory(tracks, [...clips, animated]);
         setSelectedClipId(animated.id);
+        setSelectedClipIds([animated.id]);
       }
       return;
     }
 
     if (presetId === 'hud_callout_pack') {
-      const hudAsset = assets.find((a) => a.id === 'asset_shape_ring');
-      if (hudAsset) {
-        const hudClip = buildClipFromAsset(hudAsset);
-        if (hudClip) {
-          hudClip.is3D = true;
-          hudClip.effects = [createEffectInstance('glow')];
-          const animated = applyMotionPresetToClip(hudClip, 'elastic_pop_in');
-          commitHistory(tracks, [...clips, animated]);
-          setSelectedClipId(animated.id);
-        }
+      const existing = assets.find((a) => a.id === 'asset_shape_ring');
+      const hudAsset: ProjectAsset = existing ?? {
+        id: 'asset_hud_ring_' + Date.now(),
+        name: 'HUD Telemetry Reticle',
+        kind: 'shape',
+        duration: 6,
+        defaultShape: {
+          shapeType: 'ellipse',
+          width: 300,
+          height: 300,
+          fillColor: 'rgba(20, 184, 166, 0.06)',
+          strokeColor: '#14B8A6',
+          strokeWidth: 4,
+          cornerRadius: 0,
+          sides: 8,
+        },
+      };
+      const hudClip = buildClipFromAsset(hudAsset);
+      if (hudClip) {
+        hudClip.is3D = true;
+        hudClip.effects = [createEffectInstance('glow')];
+        const animated = applyMotionPresetToClip(hudClip, 'elastic_pop_in');
+        if (!existing) setAssets((current) => [hudAsset, ...current]);
+        commitHistory(tracks, [...clips, animated]);
+        setSelectedClipId(animated.id);
+        setSelectedClipIds([animated.id]);
       }
       return;
     }
@@ -4248,7 +4331,20 @@ export default function App() {
     const currentClips = clipsRef.current;
     const currentTracks = tracksRef.current;
     const targetIds = Array.from(new Set(clipIds)).filter((id) => currentClips.some((clip) => clip.id === id));
-    if (targetIds.length === 0) return;
+    if (targetIds.length === 0) {
+      const canInsertAtPlayhead = Boolean(
+        item.assetTemplate || item.assetTemplates?.length ||
+        item.iconPresetId || item.pngAssetPresetId || item.texturePresetId ||
+        item.category === '3D Rig' ||
+        ['lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(item.id)
+      );
+      if (canInsertAtPlayhead) handleApplyCatalogPreset(item, null);
+      else {
+        setSaveBadgeText('Select a timeline layer before applying this preset');
+        window.setTimeout(() => setSaveBadgeText(null), 1800);
+      }
+      return;
+    }
 
     // Complete multi-layer packs are intentionally inserted once rather than duplicated per selected target.
     if (item.assetTemplate || item.assetTemplates?.length) {
@@ -5738,6 +5834,7 @@ export default function App() {
           setExtensionsStartInstall(Boolean(startInstall));
           setExtensionsOpen(true);
         }}
+        onOpenNMotion={() => { setPreviewPreset(null); setNMotionOpen(true); }}
         onFitWorkspace={fitWorkspaceToScreen}
         isPrecompEditing={compositionStack.length > 0}
         onExitPrecomp={handleExitPrecomp}
@@ -6656,6 +6753,23 @@ export default function App() {
           startWithInstall={extensionsStartInstall}
           onClose={() => setExtensionsOpen(false)}
           onApiCall={handleExtensionApiCall}
+        />
+      )}
+      {nMotionOpen && (
+        <NMotionPanel
+          selectedClip={selectedClip}
+          selectedClipIds={selectedClipIds}
+          applicableLayerCount={(selectedClipIds.length ? selectedClipIds : selectedClip ? [selectedClip.id] : []).filter((id) => {
+            const clip = clips.find((item) => item.id === id);
+            const track = tracks.find((item) => item.id === clip?.trackId);
+            return Boolean(clip && clip.kind !== 'audio' && !clip.locked && !track?.locked);
+          }).length}
+          onApplyPreset={(item) => {
+            const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
+            handleApplyCatalogPresetToClips(targets, item);
+          }}
+          onPreviewPreset={setPreviewPreset}
+          onClose={() => { setNMotionOpen(false); setPreviewPreset(null); }}
         />
       )}
     </div>

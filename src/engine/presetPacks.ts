@@ -57,9 +57,11 @@ const LUT_MOODS = new Set<string>(['cinema', 'commercial', 'documentary', 'music
 const ASSET_KINDS = new Set<string>(['text', 'shape', 'solid', 'particles', 'visualizer', 'path', 'caption']);
 const CORE_MOTION_IDS = new Set([
   'elastic_pop_in', 'smooth_slide_in', 'flip_3d_in', 'kinetic_scale_drop',
-  'parallax_float', 'whip_pan_transition', 'zoom_punch_transition',
-  'glitch_flicker_in', 'film_burn_flash', 'cyber_neon_title',
-  'lower_third_pack', 'hud_callout_pack', 'camera_3d_push', 'three_point_light',
+  'parallax_float', 'fade_lift_in', 'zoom_reveal', 'spin_reveal',
+  'flip_x_reveal', 'rubber_pop', 'tilt_settle',
+  'whip_pan_transition', 'zoom_punch_transition', 'glitch_flicker_in',
+  'film_burn_flash', 'cyber_neon_title', 'lower_third_pack',
+  'hud_callout_pack', 'camera_3d_push', 'three_point_light',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

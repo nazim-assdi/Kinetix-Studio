@@ -1282,7 +1282,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const sortedKfs = [...kfs].sort((a, b) => a.time - b.time);
                 const previousKeyframe = sortedKfs.filter((keyframe) => keyframe.time < localTime - 0.0005).pop();
                 const nextKeyframe = sortedKfs.find((keyframe) => keyframe.time > localTime + 0.0005);
-                const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
+                const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.0005);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
                 const propertyTargetIds = transformCompatibleSelectedIds.filter((id) => {
                   const clip = allClips.find((item) => item.id === id);

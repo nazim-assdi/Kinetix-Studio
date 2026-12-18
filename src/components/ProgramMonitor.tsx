@@ -42,6 +42,7 @@ import { buildCanvasFontShorthand, ensureCanvasTextFontLoaded } from '../engine/
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSourceElapsedTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
+import { createCatalogPreviewClips } from '../engine/catalogPreview';
 import { DAVINCI_LUTS } from '../data/megaCatalog';
 import { createEffectInstance } from '../engine/timelineOps';
 import { createTimelineTransition, resolveTransitionPairForClip } from '../engine/transitions';
@@ -821,18 +822,47 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
 
   const previewClips = React.useMemo(() => {
-    if (!previewPreset || !selectedClipId) return clips;
-    const selectedIndex = clips.findIndex((clip) => clip.id === selectedClipId);
-    if (selectedIndex < 0) return clips;
-    const original = clips[selectedIndex];
+    if (!previewPreset) return clips;
+    const selectedIndex = selectedClipId ? clips.findIndex((clip) => clip.id === selectedClipId) : -1;
+    const original = selectedIndex >= 0 ? clips[selectedIndex] : null;
 
     if (previewPreset.category === 'Transition') {
+      if (!original) return clips;
       const pair = resolveTransitionPairForClip(clips, original, composition.fps);
       if (!pair) return clips;
       const transitionIn = createTimelineTransition(previewPreset, composition.fps);
       return clips.map((clip) => clip.id === pair.incoming.id ? { ...clip, transitionIn } : clip);
     }
 
+    const previewTrackId = original && tracks.find((track) => track.id === original.trackId)?.kind === 'video'
+      ? original.trackId
+      : tracks.find((track) => track.kind === 'video' && !track.locked)?.id
+        ?? tracks.find((track) => track.kind === 'video')?.id;
+    if (previewTrackId) {
+      const generated = createCatalogPreviewClips(previewPreset, {
+        trackId: previewTrackId,
+        start: original?.start ?? playheadTime,
+        includeGenericDemo: !original,
+      });
+      if (generated.length) {
+        const motionId = previewPreset.basePresetId
+          ?? (previewPreset.category === 'Animation' ? previewPreset.id : undefined)
+          ?? ({
+            cyber_neon_title: 'cyber_neon_title',
+            lower_third_pack: 'smooth_slide_in',
+            hud_callout_pack: 'elastic_pop_in',
+          } as Record<string, string>)[previewPreset.id];
+        const motionGenerated = motionId
+          ? generated.map((clip) => applyCatalogMotionVariant(
+              applyMotionPresetToClip(clip, motionId),
+              previewPreset.motionVariant,
+            ))
+          : generated;
+        return [...clips, ...motionGenerated];
+      }
+    }
+
+    if (!original) return clips;
     let preview = original;
     if (previewPreset.effectType) {
       const effect = createEffectInstance(previewPreset.effectType);
@@ -846,11 +876,19 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     } else if (previewPreset.lutName) {
       const lut = DAVINCI_LUTS.find((entry) => entry.name === previewPreset.lutName);
       if (lut) preview = { ...original, colorGrade: buildCatalogColorGrade(previewPreset, lut.grade) };
-    } else if (previewPreset.basePresetId) {
-      preview = applyCatalogMotionVariant(applyMotionPresetToClip(original, previewPreset.basePresetId), previewPreset.motionVariant);
+    } else if (
+      previewPreset.basePresetId ||
+      previewPreset.category === 'Animation' ||
+      previewPreset.id === 'cyber_neon_title'
+    ) {
+      const baseId = previewPreset.basePresetId || previewPreset.id;
+      preview = applyCatalogMotionVariant(
+        applyMotionPresetToClip(original, baseId),
+        previewPreset.motionVariant,
+      );
     }
     return clips.map((clip, index) => index === selectedIndex ? preview : clip);
-  }, [clips, selectedClipId, previewPreset, composition.fps]);
+  }, [clips, selectedClipId, previewPreset, composition.fps, tracks, playheadTime]);
 
   const viewportClips = React.useMemo(
     () => previewClips.map((clip) =>
@@ -860,11 +898,18 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   );
 
   const previewPlayheadTime = React.useMemo(() => {
-    if (!previewPreset || previewPreset.category !== 'Transition' || isPlaying || !selectedClipId) return playheadTime;
-    const anchor = clips.find((clip) => clip.id === selectedClipId);
-    if (!anchor) return playheadTime;
-    const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
-    return pair?.incoming.start ?? playheadTime;
+    if (!previewPreset || isPlaying) return playheadTime;
+    const anchor = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) : undefined;
+    if (previewPreset.category === 'Transition') {
+      if (!anchor) return playheadTime;
+      const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
+      return pair?.incoming.start ?? playheadTime;
+    }
+    const hasStandalonePreview = Boolean(
+      previewPreset.assetTemplate || previewPreset.assetTemplates?.length ||
+      ['camera_3d_push', 'three_point_light', 'lower_third_pack', 'hud_callout_pack', 'cyber_neon_title'].includes(previewPreset.id)
+    );
+    return hasStandalonePreview ? (anchor?.start ?? playheadTime) : playheadTime;
   }, [clips, selectedClipId, previewPreset, composition.fps, isPlaying, playheadTime]);
 
   type CanvasDrag =
