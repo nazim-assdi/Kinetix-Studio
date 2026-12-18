@@ -421,6 +421,18 @@ export function getAnimatableBaseValue(clip: TimelineClip, prop: AnimatablePrope
   if (prop === 'shapeWidth') return clip.shapeProps?.width ?? 0;
   if (prop === 'shapeHeight') return clip.shapeProps?.height ?? 0;
   if (prop === 'volume') return clip.volume;
+  if (prop === 'scaleX' || prop === 'scaleY' || prop === 'scaleZ') {
+    // Axis scale inherits uniform Scale until an axis-specific value exists.
+    // The first stopwatch key must capture that visible value, not default to 0.
+    const hasAxisChannel = clip.is3D || clip.kind === 'camera' || clip.kind === 'light' ||
+      (['scaleX', 'scaleY', 'scaleZ'] as const).some((axis) =>
+        (clip.keyframes[axis]?.length ?? 0) > 0 || Boolean(clip.expressions?.[axis])
+      );
+    if (!hasAxisChannel || clip.transform[prop] === undefined) {
+      return clip.transform.scale ?? 100;
+    }
+    return clip.transform[prop] ?? clip.transform.scale ?? 100;
+  }
   const maskField = MASK_ANIMATABLE_FIELDS[prop];
   if (maskField) {
     const value = clip.mask?.[maskField];
