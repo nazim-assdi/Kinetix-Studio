@@ -117,9 +117,11 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   );
   const canApplyPreset = (item: MotionPresetItem) => Boolean(isStandalonePreset(item) || applicableLayerCount > 0);
   const canPreviewPreset = (item: MotionPresetItem) => Boolean(
-    isStandalonePreset(item) || (applicableLayerCount > 0 && (
-      item.category === 'Animation' || item.category === 'Transition' || item.category === 'Effects' || item.category === 'Color LUT' || item.effectType || item.lutName
-    ))
+    isStandalonePreset(item) ||
+    item.category === 'Animation' ||
+    (item.category === 'Effects' && Boolean(item.effectType)) ||
+    (item.category === 'Color LUT' && Boolean(item.lutName)) ||
+    (applicableLayerCount > 0 && (item.category === 'Transition' || item.effectType || item.lutName))
   );
   const configured = (item: MotionPresetItem) => configurePreset(item, settings, settingsDirty);
 
