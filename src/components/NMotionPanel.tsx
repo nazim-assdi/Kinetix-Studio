@@ -221,10 +221,14 @@ export const NMotionPanel: React.FC<NMotionPanelProps> = ({ selectedClip, select
   };
 
   const exportPack = async () => {
+    if (filteredPresets.length > 500) {
+      setNotice('A .kxtpack supports up to 500 presets. Narrow your search or category before exporting.');
+      return;
+    }
     const name = window.prompt('Name this N Motion preset pack', 'My N Motion Pack');
     if (!name?.trim()) return;
     try {
-      const pack = createKinetixPresetPack(name.trim(), filteredPresets.slice(0, 500), 'N Motion preset collection.', 'NTech');
+      const pack = createKinetixPresetPack(name.trim(), filteredPresets, 'N Motion preset collection.', 'NTech');
       const archive = new JSZip();
       archive.file('manifest.json', JSON.stringify(pack, null, 2));
       archive.file('README.txt', 'N Motion preset pack for Kinetix Studio.\nOnly Kinetix-native JSON preset data is included; no executable scripts or proprietary third-party assets.');
