@@ -1,10 +1,14 @@
 import type { MotionPresetItem, TimelineClip, CatalogAssetTemplate } from '../types/editor';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
+import { createEffectInstance } from './timelineOps';
+import { buildCatalogColorGrade } from './catalogVariants';
+import { DAVINCI_LUTS } from '../data/megaCatalog';
 
 interface CatalogPreviewOptions {
   trackId: string;
   start: number;
+  includeGenericDemo?: boolean;
 }
 
 /** Builds disposable timeline clips used only by the Program Monitor preview. */
@@ -103,6 +107,72 @@ export function createCatalogPreviewClips(
       6,
       { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
       { src },
+    )];
+  }
+
+  if (options.includeGenericDemo && item.category === 'Animation') {
+    return [makeClip(
+      'text',
+      'N Motion Demo · ' + item.name,
+      0,
+      4,
+      { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      {
+        textProps: {
+          text: 'N MOTION',
+          fontSize: 92,
+          color: '#EAF4FF',
+          fontWeight: 800,
+          letterSpacing: 10,
+          align: 'center',
+        },
+      },
+    )];
+  }
+
+  if (options.includeGenericDemo && item.category === 'Effects' && item.effectType) {
+    const effect = createEffectInstance(item.effectType);
+    effect.name = item.name;
+    effect.params = { ...effect.params, ...(item.effectParams ?? {}) };
+    return [makeClip(
+      'text',
+      'N Motion Demo · ' + item.name,
+      0,
+      4,
+      { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      {
+        textProps: {
+          text: 'N MOTION FX',
+          fontSize: 82,
+          color: '#8BE9FD',
+          fontWeight: 800,
+          letterSpacing: 6,
+          align: 'center',
+        },
+        effects: [effect],
+      },
+    )];
+  }
+
+  if (options.includeGenericDemo && item.category === 'Color LUT' && item.lutName) {
+    const lut = DAVINCI_LUTS.find((entry) => entry.name === item.lutName);
+    if (lut) return [makeClip(
+      'text',
+      'N Motion Demo · ' + item.name,
+      0,
+      4,
+      { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      {
+        textProps: {
+          text: 'N MOTION LOOK',
+          fontSize: 76,
+          color: '#F4E9D7',
+          fontWeight: 800,
+          letterSpacing: 5,
+          align: 'center',
+        },
+        colorGrade: buildCatalogColorGrade(item, lut.grade),
+      },
     )];
   }
 
