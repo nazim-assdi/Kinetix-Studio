@@ -573,6 +573,20 @@ test('uniform Scale keyframes animate inherited X/Y/Z scale channels', () => {
   assert.equal(middle.scaleZ, 150);
 });
 
+test('first 3D axis scale keyframe captures inherited uniform Scale instead of zero', () => {
+  const clip = makeClip({
+    is3D: true,
+    transform: {
+      x: 0, y: 0, z: 0, scale: 125,
+      rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    },
+  });
+
+  const animated = togglePropertyKeyframing(clip, 'scaleX', 1);
+  assert.equal(animated.keyframes.scaleX?.[0]?.value, 125);
+  assert.equal(evaluateClipTransform(animated, clip.start + 1).scaleX, 125);
+});
+
 test('explicit axis scale keyframes remain independent of uniform Scale animation', () => {
   let clip = makeClip();
   clip = upsertKeyframe(clip, 'scale', 0, 100, 'linear');
