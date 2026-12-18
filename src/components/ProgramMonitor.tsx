@@ -842,9 +842,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const generated = createCatalogPreviewClips(previewPreset, {
         trackId: previewTrackId,
         start: original?.start ?? playheadTime,
+        includeGenericDemo: !original,
       });
       if (generated.length) {
         const motionId = previewPreset.basePresetId
+          ?? (previewPreset.category === 'Animation' ? previewPreset.id : undefined)
           ?? ({
             cyber_neon_title: 'cyber_neon_title',
             lower_third_pack: 'smooth_slide_in',
