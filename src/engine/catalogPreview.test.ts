@@ -50,6 +50,16 @@ test('N Motion previews a three-point lighting rig as three distinct editable li
   assert.equal(new Set(clips.map((clip) => clip.id)).size, 3);
 });
 
+test('N Motion creates editable visual previews for icon and PNG asset presets', () => {
+  const icon = createCatalogPreviewClips(preset({ id: 'icon-preview', iconPresetId: 'iconset_0001' }), { trackId: 'video-1', start: 0 });
+  const artwork = createCatalogPreviewClips(preset({ id: 'png-preview', pngAssetPresetId: 'pngasset_0001' }), { trackId: 'video-1', start: 0 });
+  assert.equal(icon[0]?.kind, 'image');
+  assert.equal(icon[0]?.graphicAssetKind, 'icon');
+  assert.ok(icon[0]?.src?.startsWith('data:image/svg+xml'));
+  assert.equal(artwork[0]?.graphicAssetKind, 'png');
+  assert.ok(artwork[0]?.src?.startsWith('data:image/svg+xml'));
+});
+
 test('N Motion has preview artwork for standalone title and HUD presets', () => {
   const title = createCatalogPreviewClips(preset({ id: 'cyber_neon_title' }), { trackId: 'video-1', start: 2 });
   const hud = createCatalogPreviewClips(preset({ id: 'hud_callout_pack' }), { trackId: 'video-1', start: 2 });
