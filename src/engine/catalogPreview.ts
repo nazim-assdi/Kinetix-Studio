@@ -32,6 +32,7 @@ export function createCatalogPreviewClips(
     transform,
     keyframes: {},
     effects: [],
+    colorLabel: '#60A5FA',
     volume: 100,
     fadeIn: 0,
     fadeOut: 0,
