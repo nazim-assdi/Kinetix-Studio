@@ -2811,7 +2811,8 @@ export default function App() {
     (clipId: string, anchorX: number, anchorY: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        const current = evaluateClipTransform(clip, localTime);
+        // Transform evaluation accepts absolute sequence time, not clip-local time.
+        const current = evaluateClipTransform(clip, playheadRef.current);
         const deltaAnchorX = anchorX - (current.anchorX ?? 0);
         const deltaAnchorY = anchorY - (current.anchorY ?? 0);
         const radians = (current.rotation * Math.PI) / 180;
