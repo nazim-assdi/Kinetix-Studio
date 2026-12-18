@@ -33,6 +33,27 @@ test('N Motion builds deterministic preview clips for editable multi-layer title
   assert.equal(new Set(clips.map((clip) => clip.id)).size, clips.length);
 });
 
+test('N Motion provides a standalone text demo for animation presets without a selected layer', () => {
+  const clips = createCatalogPreviewClips(
+    preset({ id: 'rubber_pop', category: 'Animation' }),
+    { trackId: 'video-1', start: 1.5, includeGenericDemo: true },
+  );
+  assert.equal(clips.length, 1);
+  assert.equal(clips[0].kind, 'text');
+  assert.equal(clips[0].textProps?.text, 'N MOTION');
+  assert.equal(clips[0].start, 1.5);
+});
+
+test('N Motion provides a standalone FX demo for native effect presets', () => {
+  const clips = createCatalogPreviewClips(
+    preset({ id: 'glow-demo', category: 'Effects', effectType: 'glow' }),
+    { trackId: 'video-1', start: 0, includeGenericDemo: true },
+  );
+  assert.equal(clips.length, 1);
+  assert.equal(clips[0].textProps?.text, 'N MOTION FX');
+  assert.equal(clips[0].effects[0]?.type, 'glow');
+});
+
 test('N Motion creates a 3D dolly camera preview with real camera settings and animation', () => {
   const clips = createCatalogPreviewClips(preset({ id: 'camera_3d_push', category: '3D Rig' }), { trackId: 'video-1', start: 1 });
   assert.equal(clips.length, 1);
