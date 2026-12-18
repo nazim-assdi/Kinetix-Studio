@@ -3713,7 +3713,7 @@ export default function App() {
 
   // Apply Motion Bro / Mr Horse / AEJuice Preset
   const handleApplyMotionPreset = (presetId: string) => {
-    if (presetId === 'cyber_neon_title' && !selectedClipId) {
+    if (presetId === 'cyber_neon_title') {
       const asset: ProjectAsset = {
         id: 'asset_cyber_title_' + Date.now(),
         name: 'Cyber Neon Title',
