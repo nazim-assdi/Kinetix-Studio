@@ -1,4 +1,6 @@
 import type { MotionPresetItem, TimelineClip, CatalogAssetTemplate } from '../types/editor';
+import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
+import { renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
 
 interface CatalogPreviewOptions {
   trackId: string;
@@ -75,6 +77,33 @@ export function createCatalogPreviewClips(
         },
       );
     });
+  }
+
+  if (item.iconPresetId || item.pngAssetPresetId) {
+    const kind = item.iconPresetId ? 'icon' : 'png';
+    const presetId = item.iconPresetId ?? item.pngAssetPresetId!;
+    const color = /^#[0-9a-f]{6}$/i.test(item.accentColor) ? item.accentColor.toUpperCase() : '#5B8DEF';
+    const src = renderGraphicSvgDataUrl(presetId, kind, color);
+    if (src) return [makeClip(
+      'image',
+      'N Motion Preview · ' + item.name,
+      0,
+      6,
+      { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      { src, graphicAssetPresetId: presetId, graphicAssetKind: kind, graphicAssetColor: color },
+    )];
+  }
+
+  if (item.texturePresetId) {
+    const src = renderProceduralTextureDataUrl(item.texturePresetId, 512);
+    if (src) return [makeClip(
+      'image',
+      'N Motion Preview · ' + item.name,
+      0,
+      6,
+      { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+      { src },
+    )];
   }
 
   if (item.id === 'lower_third_pack') {
